@@ -1,0 +1,19 @@
+name: gnome-wayland
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/gnome/**, src/cu_server/platform/linux/**, .github/workflows/gnome.yml]
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: GNOME packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome pipewire \
+            wireplumber libgl1-mesa-dri dbus-x11 python3-gi gir1.2-gtk-3.0
+      - name: Experiment in a headless GNOME session
+        run: timeout 180 tests/gnome/session.sh python3 -u "$PWD/tests/gnome/spike.py"

@@ -1,0 +1,6 @@
+{
+  "uuid": "computer-use@computer-use-nim",
+  "name": "Computer use",
+  "description": "Lets the computer-use MCP server list, focus and move windows on GNOME Wayland.",
+  "shell-version": ["46", "47", "48", "49"]
+}
