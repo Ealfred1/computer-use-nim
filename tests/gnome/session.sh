@@ -7,6 +7,7 @@ mkdir -p ~/.local/share/gnome-shell/extensions
 cp -r "$here/../../src/cu_server/platform/linux/gnome-extension" \
       ~/.local/share/gnome-shell/extensions/computer-use@computer-use-nim
 exec dbus-run-session -- bash -c '
+  gsettings set org.gnome.desktop.interface toolkit-accessibility true
   gsettings set org.gnome.shell enabled-extensions "[\"computer-use@computer-use-nim\"]"
   pipewire >/tmp/pipewire.log 2>&1 &
   wireplumber >/tmp/wireplumber.log 2>&1 &

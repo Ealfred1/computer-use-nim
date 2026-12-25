@@ -29,10 +29,15 @@ type
   WindowCancelCheck* = proc(): bool {.gcsafe.}
 
 proc rawWindows(onlyOnScreen: bool): seq[WindowSummary] {.gcsafe.} =
-  requireDesktop("list windows")
+  if not onWayland(): requireDesktop("list windows")
   let ds = displays()
   let data = takeString(cu_windows(cint(ord(onlyOnScreen))))
-  if data.len == 0: return
+  if data.len == 0:
+    if onWayland():
+      raise newException(CatchableError, "I can't see your windows: GNOME needs my extension for that. Copy " &
+        "src/cu_server/platform/linux/gnome-extension to ~/.local/share/gnome-shell/extensions/computer-use@computer-use-nim, " &
+        "log out and in, then run: gnome-extensions enable computer-use@computer-use-nim")
+    return
   for n in parseJson(data):
     let x = n["x"].getFloat()
     let y = n["y"].getFloat()

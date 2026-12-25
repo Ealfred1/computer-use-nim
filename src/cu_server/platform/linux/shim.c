@@ -9,6 +9,7 @@
 #include <X11/extensions/XInput2.h>
 #include <X11/extensions/Xrandr.h>
 #include <atspi/atspi.h>
+#include <gio/gio.h>
 #include <png.h>
 #include <turbojpeg.h>
 #include <poll.h>
@@ -44,16 +45,51 @@ static Display *dpy(void) {
   return gDpy;
 }
 
+// ---- GNOME Wayland ------------------------------------------------------------
+// A Wayland program may not look at other windows, so our GNOME Shell extension answers.
+int cu_wayland(void) {
+  const char *type = getenv("XDG_SESSION_TYPE");
+  if (type) return strcmp(type, "wayland") == 0;
+  return getenv("WAYLAND_DISPLAY") != NULL;
+}
+
+static GVariant *ask_shell(const char *method, GVariant *args) {
+  GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus) {
+    if (args) g_variant_unref(g_variant_ref_sink(args));
+    return NULL;
+  }
+  GVariant *out = g_dbus_connection_call_sync(bus, "org.gnome.Shell", "/org/computeruse/Windows",
+      "org.computeruse.Windows", method, args, NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+  g_object_unref(bus);
+  return out;
+}
+
 // Permissions do not exist on X11: the question is only whether there is an X11 screen.
+// On Wayland only reading the UI (kind 1) is possible so far.
 int cu_permission(int kind, int request) {
   (void)kind; (void)request;
-  const char *type = getenv("XDG_SESSION_TYPE");
-  if (type && strcmp(type, "wayland") == 0) return 0;
+  if (cu_wayland()) return kind == 1;
   return dpy() != NULL;
 }
 
 // ---- displays and capture ---------------------------------------------------
 int cu_displays(CuDisplay *out, int max) {
+  if (cu_wayland()) {
+    GVariant *r = ask_shell("Monitors", NULL);
+    if (!r) return 0;
+    GVariantIter *it;
+    int x, y, w, h, count = 0;
+    gboolean primary;
+    g_variant_get(r, "(a(iiiib))", &it);
+    while (count < max && g_variant_iter_next(it, "(iiiib)", &x, &y, &w, &h, &primary)) {
+      out[count] = (CuDisplay){(uint32_t)(count + 1), x, y, w, h, 1.0, primary};
+      count++;
+    }
+    g_variant_iter_free(it);
+    g_variant_unref(r);
+    return count;
+  }
   Display *d = dpy();
   if (!d) return 0;
   int n = 0, count = 0;
@@ -131,7 +167,13 @@ void cu_cursor(double *x, double *y) {
   Window r, c;
   int rx = 0, ry = 0, wx, wy;
   unsigned mask;
-  if (dpy()) XQueryPointer(dpy(), DefaultRootWindow(dpy()), &r, &c, &rx, &ry, &wx, &wy, &mask);
+  if (cu_wayland()) {
+    GVariant *v = ask_shell("Pointer", NULL);
+    if (v) {
+      g_variant_get(v, "(ii)", &rx, &ry);
+      g_variant_unref(v);
+    }
+  } else if (dpy()) XQueryPointer(dpy(), DefaultRootWindow(dpy()), &r, &c, &rx, &ry, &wx, &wy, &mask);
   *x = rx;
   *y = ry;
 }
@@ -388,6 +430,14 @@ static int put_window(Buf *b, Window w, int onlyOnScreen, int *count) {
 
 // Front to back, with the focused window first.
 char *cu_windows(int onlyOnScreen) {
+  if (cu_wayland()) {
+    GVariant *r = ask_shell("List", g_variant_new("(b)", onlyOnScreen != 0));
+    if (!r) return NULL;
+    char *json = NULL;
+    g_variant_get(r, "(s)", &json);  // g_malloc and malloc are the same allocator
+    g_variant_unref(r);
+    return json;
+  }
   Buf b = {0};
   put(&b, "[");
   if (dpy()) {
@@ -406,6 +456,15 @@ char *cu_windows(int onlyOnScreen) {
 }
 
 int cu_front_pid(void) {
+  if (cu_wayland()) {
+    int pid = 0;
+    GVariant *r = ask_shell("FrontPid", NULL);
+    if (r) {
+      g_variant_get(r, "(i)", &pid);
+      g_variant_unref(r);
+    }
+    return pid;
+  }
   if (!dpy()) return 0;
   Window active = cardinal(DefaultRootWindow(dpy()), "_NET_ACTIVE_WINDOW");
   return active ? (int)cardinal(active, "_NET_WM_PID") : 0;
@@ -424,6 +483,15 @@ static void client_message(Window w, const char *type, long a, long b, long c, l
 
 int cu_window_action(int pid, uint32_t wid, int action, double x, double y, double w, double h) {
   (void)pid;
+  if (cu_wayland()) {
+    gboolean ok = FALSE;
+    GVariant *r = ask_shell("Action", g_variant_new("(tiiiii)", (guint64)wid, action, (int)x, (int)y, (int)w, (int)h));
+    if (r) {
+      g_variant_get(r, "(b)", &ok);
+      g_variant_unref(r);
+    }
+    return ok;
+  }
   if (!dpy() || !wid) return 0;
   if (action == 0 || action == 2) {
     XMapRaised(dpy(), wid);
@@ -445,6 +513,16 @@ int cu_window_action(int pid, uint32_t wid, int action, double x, double y, doub
 }
 
 void cu_visible_frame(double x, double y, double *ox, double *oy, double *ow, double *oh) {
+  if (cu_wayland()) {
+    int a = 0, b = 0, cw = 0, ch = 0;
+    GVariant *v = ask_shell("WorkArea", g_variant_new("(ii)", (int)x, (int)y));
+    if (v) {
+      g_variant_get(v, "(iiii)", &a, &b, &cw, &ch);
+      g_variant_unref(v);
+    }
+    *ox = a; *oy = b; *ow = cw; *oh = ch;
+    return;
+  }
   CuDisplay list[16];
   int n = cu_displays(list, 16), pick = 0;
   for (int i = 0; i < n; i++)
@@ -506,6 +584,10 @@ void cu_notice(const char *title, const char *body, double seconds) {
 // XTEST devices carry injected input (ours and other automation's); only real
 // devices count as a person.
 void cu_run_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping) {
+  if (cu_wayland()) {  // XWayland would show only some of the person's keys, which is worse than none
+    ready(ctx, 0);
+    return;
+  }
   Display *d = XOpenDisplay(NULL);
   int op, ev, err, major = 2, minor = 1;
   if (!d || !XQueryExtension(d, "XInputExtension", &op, &ev, &err) || XIQueryVersion(d, &major, &minor) != Success ||
@@ -566,9 +648,10 @@ void cu_run_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping
 }
 
 // ---- accessibility (AT-SPI), reported with the same role names as macOS ------
-typedef struct { int64_t id; GPtrArray *refs; } Snap;
+typedef struct { int64_t id; GPtrArray *refs; int ox, oy; } Snap;
 static Snap gSnaps[16];
 static int64_t gNext = 1;
+static int gOriginX, gOriginY;  // added to window-relative positions on Wayland
 
 static void cu_atspi(void) {
   static gsize once;
@@ -630,8 +713,12 @@ static void put_node(Buf *b, AtspiAccessible *el, int depth) {
   AtspiRect r = {0, 0, 0, 0};
   AtspiComponent *comp = atspi_accessible_get_component_iface(el);
   if (comp) {
-    AtspiRect *got = atspi_component_get_extents(comp, ATSPI_COORD_TYPE_SCREEN, NULL);
-    if (got) { r = *got; g_free(got); }
+    AtspiRect *got = atspi_component_get_extents(comp, cu_wayland() ? ATSPI_COORD_TYPE_WINDOW : ATSPI_COORD_TYPE_SCREEN, NULL);
+    if (got) {
+      r = *got;
+      g_free(got);
+      if (cu_wayland()) { r.x += gOriginX; r.y += gOriginY; }
+    }
     g_object_unref(comp);
   }
   put(b, "{\"role\":");
@@ -714,15 +801,26 @@ static AtspiAccessible *find_window(int pid, const char *title) {
 }
 
 char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
-  if (!dpy()) return NULL;
+  char *title = NULL;
+  gOriginX = gOriginY = 0;
+  if (cu_wayland()) {
+    GVariant *info = ask_shell("Info", g_variant_new("(t)", (guint64)wid));
+    if (!info) return NULL;
+    g_variant_get(info, "(sii)", &title, &gOriginX, &gOriginY);
+    g_variant_unref(info);
+  } else {
+    if (!dpy()) return NULL;
+    title = x_title(wid);
+  }
   cu_atspi();
-  char *title = x_title(wid);
   AtspiAccessible *win = find_window(pid, title);
-  if (!win) { if (title) XFree(title); return NULL; }
+  if (!win) { free(title); return NULL; }
   Snap *slot = &gSnaps[gNext % 16];
   if (slot->refs) g_ptr_array_unref(slot->refs);
   slot->refs = g_ptr_array_new_with_free_func(g_object_unref);
   slot->id = gNext++;
+  slot->ox = gOriginX;
+  slot->oy = gOriginY;
   Buf nodes = {0};
   put(&nodes, "");
   walk(&nodes, win, 0, maxDepth, maxVisit, slot->refs);
@@ -736,7 +834,7 @@ char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
   put(&out, "]}");
   free(nodes.p);
   g_object_unref(win);
-  if (title) XFree(title);
+  free(title);  // XFree is free
   return out.p;
 }
 
@@ -764,6 +862,8 @@ char *cu_ax_info(int64_t snap, int index) {
                atspi_accessible_get_role(el, NULL) == ATSPI_ROLE_INVALID;
     g_object_unref(st);
     if (!dead) {
+  gOriginX = gSnaps[snap % 16].ox;
+  gOriginY = gSnaps[snap % 16].oy;
       put_node(&b, el, 0);
       return b.p;
     }

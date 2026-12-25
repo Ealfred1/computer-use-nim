@@ -36,6 +36,7 @@ var
   gLastClick: tuple[x, y: int32, button: int, count: int]
 
 proc requireInput() =
+  if onWayland(): raise waylandError("use the mouse or keyboard")  # XTest would reach XWayland only
   if not hasPostEvents() and not hasAccessibility():
     discard cu_permission(1, 1)
     raise permissionError("use the mouse or keyboard", "Accessibility")
@@ -338,9 +339,11 @@ proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCh
   flush()
 
 proc clipboardGetText*(): string {.gcsafe.} =
+  if onWayland(): raise waylandError("use the clipboard")
   takeString(cu_clipboard_get())
 
 proc clipboardSetText*(text: string) {.gcsafe.} =
+  if onWayland(): raise waylandError("use the clipboard")
   if cu_clipboard_set(cstring(text)) == 0:
     raise newException(OSError, "Failed to write the clipboard.")
 

@@ -7,7 +7,7 @@ when defined(macosx):
   {.compile(currentSourcePath().parentDir.parentDir / "macos" / "shim.m", "-fobjc-arc -mmacosx-version-min=14.0").}
 else:
   const
-    pkgs = "x11 xtst xi xrandr libpng libturbojpeg atspi-2 gobject-2.0"
+    pkgs = "x11 xtst xi xrandr libpng libturbojpeg atspi-2 gobject-2.0 gio-2.0"
     testFlag = when defined(cuTestXtestIsHuman): " -DCU_TEST_XTEST_IS_HUMAN" else: ""
   when defined(cuGenerateOnly):   # only writing C here; another machine compiles it
     {.compile(currentSourcePath().parentDir.parentDir / "linux" / "shim.c", testFlag).}
@@ -26,6 +26,8 @@ type
 
 {.push importc, cdecl, gcsafe, raises: [].}
 proc cu_free*(p: pointer)
+when not defined(macosx):
+  proc cu_wayland*(): cint
 proc cu_permission*(kind, request: cint): cint
 proc cu_displays*(outp: ptr CuDisplay, max: cint): cint
 proc cu_capture*(displayId: uint32, x, y, w, h: cdouble, wPx, hPx: cint, outp: ptr uint8, err: cstring, errLen: cint): cint
@@ -68,6 +70,14 @@ proc permissionError*(what, pane: string): ref CatchableError =
     newException(CatchableError, "I can't " & what & ": I need an X11 desktop session and can't find one. " &
       "Start me inside your desktop (DISPLAY set); at the login screen choose an \"Xorg\" session, because Wayland is not supported yet.")
 
+proc onWayland*(): bool {.gcsafe.} =
+  when defined(macosx): false
+  else: cu_wayland() != 0
+
+proc waylandError*(what: string): ref CatchableError =
+  newException(CatchableError, "I can't " & what & " on Wayland yet. So far I can list windows and read what is in " &
+    "them on GNOME. For everything else, log in with an \"Xorg\" session.")
+
 proc hasScreenRecording*(): bool = cu_permission(0, 0) != 0
 proc hasAccessibility*(): bool = cu_permission(1, 0) != 0
 proc hasPostEvents*(): bool = cu_permission(2, 0) != 0
@@ -76,4 +86,5 @@ proc hasListenEvents*(): bool = cu_permission(3, 0) != 0
 proc requireDesktop*(what: string) =
   ## Linux has no permissions to grant, only an X11 session that is there or isn't.
   when not defined(macosx):
+    if onWayland(): raise waylandError(what)
     if cu_permission(0, 0) == 0: raise permissionError(what, "")
