@@ -32,7 +32,7 @@ One codebase that builds and works on Windows, macOS and Linux, with the same to
 | macOS: stop keys and mouse shake | Tested with a person at the keyboard (`--person`): stop, refused agent reset, person reset and shake all work. |
 | macOS live Office | Not started (Microsoft Office is not installed). The Mac currently edits Office files directly, like Linux. |
 | Office files (Mac and Linux) | Read and written; checked with openpyxl, python-docx, python-pptx and Quick Look. Not opened in Microsoft Office or LibreOffice. PDF export and the other app-only tools return a clear error. |
-| Wayland | **Required, not started.** Tools currently say it is unsupported. |
+| Wayland (GNOME first) | **Required, in progress.** Experiment done and window-control extension written; the server itself still says Wayland is unsupported. |
 | CI (`.github/workflows/ci.yml`) | Written. Has never run. |
 
 Known gaps on Linux: no pen input, no percentage scrolling of UI elements, no expand or collapse of UI elements. Clipboard needs `xclip`; the power-approval popup needs `zenity` or `notify-send`. Electron apps expose UI elements only with accessibility switched on.
@@ -327,10 +327,37 @@ This needs no desktop code, so it can run alongside phases 3 to 6.
 
 ### 9. Linux Wayland
 
+GNOME first (chosen 2026-12-26).
+
+**What the experiment showed** (`tests/gnome/spike.py`, headless GNOME 46 on a CI runner):
+
+- Portals present: RemoteDesktop 2, ScreenCast 5, Screenshot 2, Clipboard 1, InputCapture 1. GlobalShortcuts is missing.
+- Starting a remote desktop session opens a GNOME dialog and waits for a person.
+- Our small GNOME Shell extension can list, move and resize windows. Focus returns success; that it takes effect is not yet checked.
+- PipeWire reported a connection error in that headless session, so screen capture is not yet proven there.
+
+**Design**
+
+| Need | Route |
+|---|---|
+| Screen and input | One portal session (RemoteDesktop with ScreenCast). The person approves it; we save the restore token, which is replaced on each use. Whether GNOME then stays quiet is still to be tested. |
+| Screenshot | PipeWire stream from that session |
+| Mouse and keyboard | The portal's `Notify*` calls |
+| Clipboard | Clipboard portal |
+| Windows | Our extension (`platform/linux/gnome-extension`). Any program in the session can call it while enabled, so it needs a restriction before release. A new extension is picked up after logging out once. |
+| UI elements | AT-SPI, placed using window positions from the extension |
+| Emergency stop | In the extension, since GlobalShortcuts is missing. Telling our input from the person's needs its own experiment, and input stays off until that passes. |
+| Choosing X11 or Wayland | At startup, in the running program |
+
+The server never answers the permission dialog itself.
+
 | ID | Goal | Done when |
 |---|---|---|
-| 9.1 | Experiments on GNOME and KDE | A written list of what is possible |
-| 9.2 | See and act through portals | Works, with limits reported by the server |
+| 9.1 | Experiments on GNOME | Done, apart from PipeWire capture |
+| 9.2 | Windows and UI elements | Tools work against the extension in CI |
+| 9.3 | Screen, input, clipboard through the portal | Live desktop test passes in GNOME |
+| 9.4 | Stop keys and shake | A test proves the agent cannot clear a stop |
+| 9.5 | KDE and others | Later |
 
 ### 10. Extras
 
