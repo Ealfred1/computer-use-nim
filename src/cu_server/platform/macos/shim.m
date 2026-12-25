@@ -93,6 +93,32 @@ static SCShareableContent *cu_content(int force, char *err, int errLen) {
   return found;
 }
 
+// Where system alerts (the approval popup is one) are on screen, in global points.
+static void cu_alert_rects(NSMutableArray *out) {
+  NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+  for (NSDictionary *w in list) {
+    if (![w[(id)kCGWindowOwnerName] isEqualToString:@"UserNotificationCenter"]) continue;
+    CGRect r;
+    if (CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r))
+      [out addObject:[NSValue valueWithRect:NSRectFromCGRect(r)]];
+  }
+}
+
+// Black out those places in the captured picture. The exclusion list below can be a moment
+// old and miss an alert that has just appeared, which would hand the agent its own approval code.
+static void cu_blank(uint8_t *out, int wPx, int hPx, CGRect shot, NSArray *rects) {
+  for (NSValue *v in rects) {
+    CGRect r = CGRectIntersection(NSRectToCGRect(v.rectValue), shot);
+    if (CGRectIsNull(r) || CGRectIsEmpty(r)) continue;
+    double sx = wPx / shot.size.width, sy = hPx / shot.size.height;
+    int x0 = MAX(0, (int)floor((r.origin.x - shot.origin.x) * sx));
+    int y0 = MAX(0, (int)floor((r.origin.y - shot.origin.y) * sy));
+    int x1 = MIN(wPx, (int)ceil((CGRectGetMaxX(r) - shot.origin.x) * sx));
+    int y1 = MIN(hPx, (int)ceil((CGRectGetMaxY(r) - shot.origin.y) * sy));
+    for (int y = y0; y < y1 && x1 > x0; y++) memset(out + ((size_t)y * wPx + x0) * 4, 0, (size_t)(x1 - x0) * 4);
+  }
+}
+
 // x,y,w,h are display-local points; out receives wPx*hPx BGRA.
 int cu_capture(uint32_t displayId, double x, double y, double w, double h,
                int wPx, int hPx, uint8_t *out, char *err, int errLen) {
@@ -118,6 +144,8 @@ int cu_capture(uint32_t displayId, double x, double y, double w, double h,
       cfg.showsCursor = NO;
       cfg.pixelFormat = 'BGRA';
       cfg.colorSpaceName = kCGColorSpaceSRGB;
+      NSMutableArray *alerts = [NSMutableArray array];
+      cu_alert_rects(alerts);  // before and after: one may appear or close during the capture
       dispatch_semaphore_t sem = dispatch_semaphore_create(0);
       __block CGImageRef image = NULL;
       __block NSString *why = nil;
@@ -143,6 +171,9 @@ int cu_capture(uint32_t displayId, double x, double y, double w, double h,
         CGContextDrawImage(ctx, CGRectMake(0, 0, wPx, hPx), image);
         CGContextRelease(ctx);
         rc = 0;
+        cu_alert_rects(alerts);
+        CGPoint origin = CGDisplayBounds(displayId).origin;
+        cu_blank(out, wPx, hPx, CGRectMake(origin.x + x, origin.y + y, w, h), alerts);
       }
       CGColorSpaceRelease(cs);
       CGImageRelease(image);
