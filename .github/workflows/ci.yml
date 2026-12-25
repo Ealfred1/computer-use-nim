@@ -42,7 +42,8 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Nim packages
-        run: nimble install -y winim zippy webby crunchy nimsimd taskpools unittest2
+        # From elsewhere: inside the project nimble also looks up the libs/ packages and fails.
+        run: cd "$RUNNER_TEMP" && nimble install -y winim zippy webby crunchy nimsimd taskpools unittest2
 
       - name: Build server
         run: nim c -d:release -o:computer_use_mcp src/computer_use_mcp.nim
