@@ -224,7 +224,7 @@ proc sheets*(p: Package): seq[tuple[name, part: string]] =
 proc sheetPart*(p: Package, name: string): string =
   var names: seq[string]
   for s in p.sheets():
-    if cmpIgnoreCase(s.name, name) == 0: return s.part
+    if name.len == 0 or cmpIgnoreCase(s.name, name) == 0: return s.part  # no name: first sheet
     names.add(s.name)
   raise newException(ValueError, "No sheet called '" & name & "'. Sheets: " & names.join(", "))
 

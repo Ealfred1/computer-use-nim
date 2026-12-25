@@ -349,10 +349,15 @@ proc setValue*(el: UiElement, value: string): ValueResult =
 
 proc selectItem*(el: UiElement): SelectionResult =
   let before = el.need()
-  if cu_ax_set_bool(el.snap, cint(el.index), "AXSelected", 1) == 0 and not el.perform("AXPress"):
-    raise newException(CatchableError, "Could not select that item. Use uia_click_ref.")
-  sleep(60)
-  let after = el.live()
+  # macOS often accepts "AXSelected" and ignores it (radio buttons do), so look, then press.
+  let accepted = before.role != "radio" and cu_ax_set_bool(el.snap, cint(el.index), "AXSelected", 1) != 0
+  if accepted: sleep(60)
+  var after = el.live()
+  if not accepted or (after.isSome and after.get().isSelected != some(true)):
+    if not el.perform("AXPress") and not accepted:
+      raise newException(CatchableError, "Could not select that item. Use uia_click_ref.")
+    sleep(60)
+    after = el.live()
   SelectionResult(wasSelected: before.isSelected == some(true),
                   isSelected: after.isSome and after.get().isSelected == some(true),
                   elementGone: after.isNone)
@@ -361,10 +366,12 @@ proc setExpanded(el: UiElement, want: bool): ExpandResult =
   let before = el.need()
   result.previous = before.expandState.get(esLeafNode)
   if before.expandState != some(if want: esExpanded else: esCollapsed):
-    if cu_ax_set_bool(el.snap, cint(el.index), "AXExpanded", cint(ord(want))) == 0 and
-       not el.perform(if want: "AXShowMenu" else: "AXCancel") and not el.perform("AXPress"):
-      raise newException(CatchableError, "This control can't be expanded or collapsed. Use uia_click_ref.")
-    sleep(60)
+    # A pop-up button accepts "AXExpanded" without opening, so its menu is pressed open.
+    let menu = before.role in ["combobox", "splitbutton"]
+    if menu or cu_ax_set_bool(el.snap, cint(el.index), "AXExpanded", cint(ord(want))) == 0:
+      if not el.perform(if want: "AXShowMenu" else: "AXCancel") and not el.perform("AXPress"):
+        raise newException(CatchableError, "This control can't be expanded or collapsed. Use uia_click_ref.")
+    sleep(150)
   let after = el.live()
   result.current = if after.isSome: after.get().expandState.get(if want: esExpanded else: esCollapsed) else: result.previous
   result.changed = result.current != result.previous

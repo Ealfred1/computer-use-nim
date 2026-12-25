@@ -1,7 +1,7 @@
 #!/bin/sh
 # Live desktop test on a real Mac. It only acts inside the window it opens itself,
 # but it does move the mouse and type: leave both alone while it runs.
-# usage: tests/mac/run.sh /path/to/computer_use_mcp [--person]
+# usage: tests/mac/run.sh /path/to/computer_use_mcp [--person | --tools]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -19,4 +19,6 @@ PLIST
 codesign -s - -f "$app" 2>/dev/null
 server=$1
 shift
-python3 -I -u "$here/live.py" "$server" "$app" "$work" "$@"
+script=live.py
+if [ "${1:-}" = --tools ]; then script=tools.py; shift; fi
+python3 -I -u "$here/$script" "$server" "$app" "$work" "$@"

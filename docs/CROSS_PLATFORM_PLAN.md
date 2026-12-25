@@ -29,10 +29,11 @@ One codebase that builds and works on Windows, macOS and Linux, with the same to
 | macOS: server, windows list, screen state, Office files | Run and working. |
 | macOS: screenshots, mouse, keyboard, windows, UI elements | Tested live: `tests/mac/run.sh` 32 of 32, also on the Retina screen (2x) and on the second screen with mirroring off; `apps.py` 40 checks (browsers on a local page, TextEdit, Calculator; one select-and-delete check failed once and passed twice on repeat); `web.py` on example.com and Wikipedia in Safari, Chrome and Dia (Dia missed one link check once, passed twice on repeat). |
 | macOS: editors and other apps | `editors.py`: VS Code, Cursor, Zed, Antigravity IDE and Xcode type and save. Zed exposes no controls, so it needs screenshots and clicks. `more.py`: Maps search works; Claude and Gemini controls are readable (read only). Antigravity returned no controls while in the background and 49 once brought forward. |
+| macOS: the remaining tools | `tests/mac/run.sh --tools`, 61 of 61: screen reading, batches, radio buttons, pop-up menus, scrolling, dialogs, Office files and the power approval flow (never confirmed). The approval popup is blacked out in captures, checked by hand right after it appears. |
 | macOS: stop keys and mouse shake | Tested with a person at the keyboard (`--person`): stop, refused agent reset, person reset and shake all work. |
-| macOS live Office | Not started (Microsoft Office is not installed). The Mac currently edits Office files directly, like Linux. |
+| macOS live Office | Not started. It needs Microsoft Office installed, and more disk space than this Mac had free (2.6 GB). Until then 12 tools (charts, PDF export, recalculation, paste) answer that they are not available. |
 | Office files (Mac and Linux) | Read and written; checked with openpyxl, python-docx, python-pptx and Quick Look. Not opened in Microsoft Office or LibreOffice. PDF export and the other app-only tools return a clear error. |
-| Wayland (GNOME first) | **Required, in progress.** Experiment done and window-control extension written; the server itself still says Wayland is unsupported. |
+| Wayland (GNOME first) | **Paused** until the Mac is complete. Experiment done and window-control extension written; the server still says Wayland is unsupported. |
 | CI (`.github/workflows/ci.yml`) | Written. Has never run. |
 
 Known gaps on Linux: no pen input, no percentage scrolling of UI elements, no expand or collapse of UI elements. Clipboard needs `xclip`; the power-approval popup needs `zenity` or `notify-send`. Electron apps expose UI elements only with accessibility switched on.
