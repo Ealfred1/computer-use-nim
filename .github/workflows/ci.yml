@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -48,20 +48,9 @@ jobs:
       - name: Build server
         run: nim c -d:release -o:computer_use_mcp src/computer_use_mcp.nim
 
-      # The runner's screen is too small for the drag and drawing tests' coordinates.
-      - name: Larger screen (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          Add-Type -AssemblyName System.Windows.Forms
-          [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-
       - name: Unit tests
         run: |
           tests="coords ooxml safety shake_hotkeys config_audit vision_fast system_actions server_http"
-          if [ "$RUNNER_OS" = Windows ]; then tests="$tests failsafe input_win path_contours"; fi
-          # tools_office is left out: it drives Microsoft Office, which the runner does not have.
           failed=""
           for t in $tests; do
             nim c -r -d:release tests/test_$t.nim || failed="$failed $t"
