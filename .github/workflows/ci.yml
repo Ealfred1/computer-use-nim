@@ -1,0 +1,62 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # The sibling libraries live in libs/ (see config.nims).
+      - uses: actions/checkout@v4
+        with: { repository: Beetroit/nim-mcp, ref: ef88243cfb7e926d1f2ce76c59aa80e0640e1bcf, path: libs/nim-mcp }
+      - uses: actions/checkout@v4
+        with: { repository: Beetroit/nim-wincap, ref: a381e3b9749b9405ba936a0dea79b31521dda849, path: libs/nim-wincap }
+      - uses: actions/checkout@v4
+        with: { repository: Beetroit/nim-winuia, ref: c02b74d5e63b582852a3bc6779fbae2a6ed66f04, path: libs/nim-winuia }
+      - uses: actions/checkout@v4
+        with: { repository: Beetroit/nim-winoffice, ref: e2dc0f3213df893b83c13a4112e775370b5ef8f4, path: libs/nim-winoffice }
+      - uses: actions/checkout@v4
+        with: { repository: Beetroit/mummyx, ref: c2f9ddbed5d3112b4bc426bccd50be9d1744e3c4, path: libs/mummyx }
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxtst-dev libxi-dev libxrandr-dev libpng-dev \
+            libturbojpeg0-dev libatspi2.0-dev xserver-xorg-core xserver-xorg-video-dummy \
+            xserver-xorg-input-libinput openbox x11-utils xclip at-spi2-core dbus-x11 \
+            python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-evdev
+
+      - uses: jiro4/setup-nim-action@v2
+        with:
+          nim-version: 2.4.4
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Nim packages
+        run: nimble install -y winim zippy webby crunchy nimsimd taskpools unittest2
+
+      - name: Build server
+        run: nim c -d:release -o:computer_use_mcp src/computer_use_mcp.nim
+
+      - name: Unit tests
+        run: |
+          tests="coords ooxml safety shake_hotkeys config_audit vision_fast system_actions server_http"
+          if [ "$RUNNER_OS" = Windows ]; then tests="$tests failsafe input_win path_contours tools_office"; fi
+          failed=""
+          for t in $tests; do
+            nim c -r -d:release tests/test_$t.nim || failed="$failed $t"
+          done
+          test -z "$failed" || { echo "failed:$failed"; exit 1; }
+
+      - name: Live desktop test (Linux)
+        if: runner.os == 'Linux'
+        run: sudo env "PATH=$PATH" tests/linux/run.sh "$PWD/computer_use_mcp"

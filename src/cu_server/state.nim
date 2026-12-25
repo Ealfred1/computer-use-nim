@@ -2,12 +2,10 @@
 ## Office sessions, locked target window, failsafe, and audit logger.
 
 import std/[locks, options, strutils, tables]
-import winim/lean
-import nim_wincap/[types as wctypes, dpi, capture]
-import nim_winuia/[client as uiaclient, snapshot as uiasnap]
+import nim_wincap/types as wctypes
 when not defined(noOffice):
   import nim_winoffice/[excel, word, powerpoint]
-import ./[config, audit, failsafe, pen_input]
+import ./[config, audit, desktop]
 
 type
   LockedTarget* = object
@@ -28,8 +26,8 @@ type
     lastFrameHash*: uint64
 
     uiaLock*: Lock
-    uiaClient*: uiaclient.UiaClient
-    snapshotStore*: uiasnap.SnapshotStore
+    uiaClient*: UiaClient
+    snapshotStore*: SnapshotStore
 
     officeLock*: Lock
     nextOfficeId*: int
@@ -62,7 +60,7 @@ proc newAppState*(cfg: ServerConfig, startHotkey: bool = true,
       bindings = cfg.hotkeys,
       onHotkey = onHotkey
     ),
-    snapshotStore: uiasnap.newSnapshotStore(maxSnapshots = 4),
+    snapshotStore: newSnapshotStore(maxSnapshots = 4),
     nextOfficeId: 1
   )
   when not defined(noOffice):
@@ -79,9 +77,9 @@ proc ensureCaptureLocked*(st: AppState) {.gcsafe.} =
       st.capSession = initCaptureSession(primaryMonitor().rect)
     st.capReady = true
 
-proc ensureUiaLocked*(st: AppState): uiaclient.UiaClient =
+proc ensureUiaLocked*(st: AppState): UiaClient =
   if st.uiaClient == nil:
-    st.uiaClient = uiaclient.newUiaClient()
+    st.uiaClient = newUiaClient()
   st.uiaClient
 
 proc nextSessionKeyLocked*(st: AppState, prefix: string): string =

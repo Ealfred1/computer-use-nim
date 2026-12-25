@@ -1,10 +1,16 @@
-## Safe, delayed, cancellable Windows system/power actions with single-use human approval challenges.
+## Safe, delayed, cancellable system/power actions with single-use human approval challenges.
 ## Approval codes are NEVER returned in MCP JSON responses; printed to stderr and optionally shown
 ## in a non-blocking capture-excluded Win32 popup (WDA_EXCLUDEFROMCAPTURE applied BEFORE ShowWindow).
 
 import std/[locks, strutils, sysrand, tables, times]
-import winim/lean
-import winim/inc/[winbase, winuser, powrprof]
+when defined(windows):
+  import winim/lean
+  import winim/inc/[winbase, winuser, powrprof]
+else:
+  import std/os
+  import ./platform/posix_events
+  import std/osproc
+  import ./platform/unix/shim
 import nim_mcp/security
 
 const
@@ -12,11 +18,20 @@ const
   ChallengeTtlSec = 60.0
   MaxChallengeAttempts = 3
   MaxActiveChallenges = 5
-  WdaExcludeFromCapture = DWORD(0x11)
 
-proc interlockedDec(addend: ptr int32): int32 {.importc: "InterlockedDecrement", header: "<windows.h>", stdcall, gcsafe, raises: [].}
-proc interlockedXchg(target: ptr int32, val: int32): int32 {.importc: "InterlockedExchange", header: "<windows.h>", stdcall, gcsafe, raises: [].}
-proc interlockedOr(target: ptr int32, val: int32): int32 {.importc: "InterlockedOr", header: "<windows.h>", stdcall, gcsafe, raises: [].}
+when defined(windows):
+  const WdaExcludeFromCapture = DWORD(0x11)
+
+  proc interlockedDec(addend: ptr int32): int32 {.importc: "InterlockedDecrement", header: "<windows.h>", stdcall, gcsafe, raises: [].}
+  proc interlockedXchg(target: ptr int32, val: int32): int32 {.importc: "InterlockedExchange", header: "<windows.h>", stdcall, gcsafe, raises: [].}
+  proc interlockedOr(target: ptr int32, val: int32): int32 {.importc: "InterlockedOr", header: "<windows.h>", stdcall, gcsafe, raises: [].}
+
+  proc createCancelEvent(): HANDLE {.gcsafe.} =
+    CreateEventW(nil, TRUE, FALSE, nil)
+
+  proc duplicateEvent(h: HANDLE): HANDLE {.gcsafe.} =
+    if DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), addr result, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
+      result = 0
 
 type
   PowerExecutorFn* = proc(action: string): string {.gcsafe, nimcall.}
@@ -63,52 +78,72 @@ proc releaseTimerShared(s: ptr PendingTimerShared) {.gcsafe, raises: [].} =
 proc isValidPowerAction*(action: string): bool {.gcsafe.} =
   action in AllPowerActions
 
-proc utf8ToWideBuf(src: cstring, srcLen: int32, dst: ptr WCHAR, dstCap: int32): int32 {.gcsafe, raises: [].} =
-  if dstCap <= 0:
-    return 0
-  if srcLen <= 0:
+when defined(windows):
+  proc utf8ToWideBuf(src: cstring, srcLen: int32, dst: ptr WCHAR, dstCap: int32): int32 {.gcsafe, raises: [].} =
+    if dstCap <= 0:
+      return 0
+    if srcLen <= 0:
+      cast[ptr UncheckedArray[WCHAR]](dst)[0] = WCHAR(0)
+      return 0
+    let n = MultiByteToWideChar(UINT(CP_UTF8), 0, cast[LPCCH](src), srcLen, cast[LPWSTR](dst), dstCap - 1)
+    if n >= 0 and n < dstCap:
+      cast[ptr UncheckedArray[WCHAR]](dst)[n] = WCHAR(0)
+      return n
     cast[ptr UncheckedArray[WCHAR]](dst)[0] = WCHAR(0)
-    return 0
-  let n = MultiByteToWideChar(UINT(CP_UTF8), 0, cast[LPCCH](src), srcLen, cast[LPWSTR](dst), dstCap - 1)
-  if n >= 0 and n < dstCap:
-    cast[ptr UncheckedArray[WCHAR]](dst)[n] = WCHAR(0)
-    return n
-  cast[ptr UncheckedArray[WCHAR]](dst)[0] = WCHAR(0)
-  0
+    0
 
-proc enableShutdownPrivilege(): bool {.gcsafe.} =
-  var hToken: HANDLE = 0
-  if OpenProcessToken(GetCurrentProcess(), DWORD(TOKEN_ADJUST_PRIVILEGES or TOKEN_QUERY), addr hToken) == 0:
-    return false
-  defer: discard CloseHandle(hToken)
-  var luid: LUID
-  var privW: array[64, WCHAR]
-  let privName = "SeShutdownPrivilege"
-  discard utf8ToWideBuf(privName.cstring, int32(privName.len), addr privW[0], int32(privW.len))
-  if LookupPrivilegeValueW(nil, cast[LPCWSTR](addr privW[0]), addr luid) == 0:
-    return false
-  var tp: TOKEN_PRIVILEGES
-  tp.PrivilegeCount = 1
-  tp.Privileges[0].Luid = luid
-  tp.Privileges[0].Attributes = DWORD(SE_PRIVILEGE_ENABLED)
-  AdjustTokenPrivileges(hToken, 0, addr tp, DWORD(sizeof(TOKEN_PRIVILEGES)), nil, nil) != 0
+  proc enableShutdownPrivilege(): bool {.gcsafe.} =
+    var hToken: HANDLE = 0
+    if OpenProcessToken(GetCurrentProcess(), DWORD(TOKEN_ADJUST_PRIVILEGES or TOKEN_QUERY), addr hToken) == 0:
+      return false
+    defer: discard CloseHandle(hToken)
+    var luid: LUID
+    var privW: array[64, WCHAR]
+    let privName = "SeShutdownPrivilege"
+    discard utf8ToWideBuf(privName.cstring, int32(privName.len), addr privW[0], int32(privW.len))
+    if LookupPrivilegeValueW(nil, cast[LPCWSTR](addr privW[0]), addr luid) == 0:
+      return false
+    var tp: TOKEN_PRIVILEGES
+    tp.PrivilegeCount = 1
+    tp.Privileges[0].Luid = luid
+    tp.Privileges[0].Attributes = DWORD(SE_PRIVILEGE_ENABLED)
+    AdjustTokenPrivileges(hToken, 0, addr tp, DWORD(sizeof(TOKEN_PRIVILEGES)), nil, nil) != 0
 
-proc executeOsPowerAction(action: string) {.gcsafe.} =
-  case action
-  of "lock_workstation":
-    discard LockWorkStation()
-  of "sleep_pc":
-    discard SetSuspendState(0, 0, 0)
-  of "hibernate_pc":
-    discard SetSuspendState(1, 0, 0)
-  of "reboot_pc":
-    discard enableShutdownPrivilege()
-    discard ExitWindowsEx(UINT(EWX_REBOOT or EWX_FORCEIFHUNG), cast[DWORD](0x80040002'u32))
-  of "shutdown_pc":
-    discard enableShutdownPrivilege()
-    discard ExitWindowsEx(UINT(EWX_POWEROFF or EWX_FORCEIFHUNG), cast[DWORD](0x80040002'u32))
-  else:
-    discard
+  proc executeOsPowerAction(action: string) {.gcsafe.} =
+    case action
+    of "lock_workstation":
+      discard LockWorkStation()
+    of "sleep_pc":
+      discard SetSuspendState(0, 0, 0)
+    of "hibernate_pc":
+      discard SetSuspendState(1, 0, 0)
+    of "reboot_pc":
+      discard enableShutdownPrivilege()
+      discard ExitWindowsEx(UINT(EWX_REBOOT or EWX_FORCEIFHUNG), cast[DWORD](0x80040002'u32))
+    of "shutdown_pc":
+      discard enableShutdownPrivilege()
+      discard ExitWindowsEx(UINT(EWX_POWEROFF or EWX_FORCEIFHUNG), cast[DWORD](0x80040002'u32))
+    else:
+      discard
+
+else:
+  proc executeOsPowerAction(action: string) {.gcsafe.} =
+    when defined(macosx):
+      case action
+      of "lock_workstation":
+        # The same call the Apple menu's "Lock Screen" uses; fall back to sleeping the display.
+        discard execShellCmd("osascript -e 'tell application \"System Events\" to keystroke \"q\" using {control down, command down}' || pmset displaysleepnow")
+      of "sleep_pc": discard execShellCmd("pmset sleepnow")
+      of "reboot_pc": discard execShellCmd("osascript -e 'tell application \"System Events\" to restart'")
+      of "shutdown_pc": discard execShellCmd("osascript -e 'tell application \"System Events\" to shut down'")
+      else: discard
+    else:
+      case action
+      of "lock_workstation": discard execShellCmd("loginctl lock-session")
+      of "sleep_pc": discard execShellCmd("systemctl suspend")
+      of "reboot_pc": discard execShellCmd("systemctl reboot")
+      of "shutdown_pc": discard execShellCmd("systemctl poweroff")
+      else: discard
 
 proc timerThreadProc(s: ptr PendingTimerShared) {.thread.} =
   let wr = WaitForSingleObject(s.cancelEvent, DWORD(max(0, s.graceMs)))
@@ -126,59 +161,71 @@ proc timerThreadProc(s: ptr PendingTimerShared) {.thread.} =
       executeOsPowerAction(act)
   releaseTimerShared(s)
 
-type
-  PopupPayload = object
-    title: array[128, char]
-    titleLen: int32
-    body: array[512, char]
-    bodyLen: int32
+when defined(windows):
+  type
+    PopupPayload = object
+      title: array[128, char]
+      titleLen: int32
+      body: array[512, char]
+      bodyLen: int32
 
-proc popupWinThreadProc(lpParam: LPVOID): DWORD {.stdcall, gcsafe, raises: [].} =
-  let p = cast[ptr PopupPayload](lpParam)
-  if p == nil:
-    return 0
+  proc popupWinThreadProc(lpParam: LPVOID): DWORD {.stdcall, gcsafe, raises: [].} =
+    let p = cast[ptr PopupPayload](lpParam)
+    if p == nil:
+      return 0
 
-  var titleW: array[128, WCHAR]
-  var bodyW: array[512, WCHAR]
-  var clsW: array[16, WCHAR]
-  discard utf8ToWideBuf(cast[cstring](addr p.title[0]), p.titleLen, addr titleW[0], int32(titleW.len))
-  discard utf8ToWideBuf(cast[cstring](addr p.body[0]), p.bodyLen, addr bodyW[0], int32(bodyW.len))
-  let clsAscii = "STATIC"
-  discard utf8ToWideBuf(clsAscii.cstring, int32(clsAscii.len), addr clsW[0], int32(clsW.len))
-  deallocShared(p)
+    var titleW: array[128, WCHAR]
+    var bodyW: array[512, WCHAR]
+    var clsW: array[16, WCHAR]
+    discard utf8ToWideBuf(cast[cstring](addr p.title[0]), p.titleLen, addr titleW[0], int32(titleW.len))
+    discard utf8ToWideBuf(cast[cstring](addr p.body[0]), p.bodyLen, addr bodyW[0], int32(bodyW.len))
+    let clsAscii = "STATIC"
+    discard utf8ToWideBuf(clsAscii.cstring, int32(clsAscii.len), addr clsW[0], int32(clsW.len))
+    deallocShared(p)
 
-  # Create HIDDEN first (no WS_VISIBLE), apply WDA_EXCLUDEFROMCAPTURE, THEN show!
-  let hw = CreateWindowExW(
-    DWORD(WS_EX_TOPMOST or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE),
-    cast[LPCWSTR](addr clsW[0]),
-    cast[LPCWSTR](addr titleW[0]),
-    DWORD(WS_POPUP or WS_CAPTION or WS_BORDER or SS_LEFT),
-    60, 60, 440, 165,
-    0, 0, GetModuleHandleW(nil), nil
-  )
-  if hw != 0:
-    discard SetWindowDisplayAffinity(hw, WdaExcludeFromCapture)
-    let hBody = CreateWindowExW(
-      0,
+    # Create HIDDEN first (no WS_VISIBLE), apply WDA_EXCLUDEFROMCAPTURE, THEN show!
+    let hw = CreateWindowExW(
+      DWORD(WS_EX_TOPMOST or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE),
       cast[LPCWSTR](addr clsW[0]),
-      cast[LPCWSTR](addr bodyW[0]),
-      DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
-      14, 12, 404, 115,
-      hw, 0, GetModuleHandleW(nil), nil
+      cast[LPCWSTR](addr titleW[0]),
+      DWORD(WS_POPUP or WS_CAPTION or WS_BORDER or SS_LEFT),
+      60, 60, 440, 165,
+      0, 0, GetModuleHandleW(nil), nil
     )
-    discard hBody
-    discard ShowWindow(hw, SW_SHOWNOACTIVATE)
-    discard UpdateWindow(hw)
-    let endAt = int64(GetTickCount64()) + 30000
-    var msg: MSG
-    while int64(GetTickCount64()) < endAt and IsWindow(hw) != 0:
-      while PeekMessageW(addr msg, 0, 0, 0, PM_REMOVE) != 0:
-        discard TranslateMessage(addr msg)
-        discard DispatchMessageW(addr msg)
-      Sleep(50)
-    if IsWindow(hw) != 0:
-      discard DestroyWindow(hw)
-  0
+    if hw != 0:
+      discard SetWindowDisplayAffinity(hw, WdaExcludeFromCapture)
+      let hBody = CreateWindowExW(
+        0,
+        cast[LPCWSTR](addr clsW[0]),
+        cast[LPCWSTR](addr bodyW[0]),
+        DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
+        14, 12, 404, 115,
+        hw, 0, GetModuleHandleW(nil), nil
+      )
+      discard hBody
+      discard ShowWindow(hw, SW_SHOWNOACTIVATE)
+      discard UpdateWindow(hw)
+      let endAt = int64(GetTickCount64()) + 30000
+      var msg: MSG
+      while int64(GetTickCount64()) < endAt and IsWindow(hw) != 0:
+        while PeekMessageW(addr msg, 0, 0, 0, PM_REMOVE) != 0:
+          discard TranslateMessage(addr msg)
+          discard DispatchMessageW(addr msg)
+        Sleep(50)
+      if IsWindow(hw) != 0:
+        discard DestroyWindow(hw)
+    0
+
+else:
+  type PopupPayload = object
+    body: array[512, char]
+
+  proc popupThread(p: ptr PopupPayload) {.thread.} =
+    {.gcsafe.}:
+      cu_notice("System action approval", cast[cstring](addr p.body[0]), 30)
+    deallocShared(p)
+
+  var popupThr: Thread[ptr PopupPayload]
 
 proc showApprovalBanner(challenge: ApprovalChallenge, showPopup: bool) {.gcsafe.} =
   let line = "[APPROVAL REQUIRED] action=" & challenge.action &
@@ -189,21 +236,30 @@ proc showApprovalBanner(challenge: ApprovalChallenge, showPopup: bool) {.gcsafe.
   stderr.writeLine(line)
   stderr.flushFile()
   if showPopup:
-    let p = cast[ptr PopupPayload](allocShared0(sizeof(PopupPayload)))
-    let t = "System Action Approval"
-    let b = "Action: " & challenge.action & "\nCode: " & challenge.code &
-            "\nExpires in " & $int(ChallengeTtlSec) & "s\nReason: " & challenge.reason
-    p.titleLen = int32(min(t.len, p.title.len - 1))
-    p.bodyLen = int32(min(b.len, p.body.len - 1))
-    if p.titleLen > 0:
-      copyMem(addr p.title[0], unsafeAddr t[0], int(p.titleLen))
-    if p.bodyLen > 0:
-      copyMem(addr p.body[0], unsafeAddr b[0], int(p.bodyLen))
-    let hTh = CreateThread(nil, 0, popupWinThreadProc, p, 0, nil)
-    if hTh != 0:
-      discard CloseHandle(hTh)
+    when defined(windows):
+      let p = cast[ptr PopupPayload](allocShared0(sizeof(PopupPayload)))
+      let t = "System Action Approval"
+      let b = "Action: " & challenge.action & "\nCode: " & challenge.code &
+              "\nExpires in " & $int(ChallengeTtlSec) & "s\nReason: " & challenge.reason
+      p.titleLen = int32(min(t.len, p.title.len - 1))
+      p.bodyLen = int32(min(b.len, p.body.len - 1))
+      if p.titleLen > 0:
+        copyMem(addr p.title[0], unsafeAddr t[0], int(p.titleLen))
+      if p.bodyLen > 0:
+        copyMem(addr p.body[0], unsafeAddr b[0], int(p.bodyLen))
+      let hTh = CreateThread(nil, 0, popupWinThreadProc, p, 0, nil)
+      if hTh != 0:
+        discard CloseHandle(hTh)
+      else:
+        deallocShared(p)
     else:
-      deallocShared(p)
+      {.gcsafe.}:
+        if not popupThr.running:
+          let p = createShared(PopupPayload)
+          let b = "Action: " & challenge.action & "\nCode: " & challenge.code &
+                  "\nExpires in " & $int(ChallengeTtlSec) & "s\nReason: " & challenge.reason
+          copyMem(addr p.body[0], unsafeAddr b[0], min(b.len, p.body.len - 1))
+          createThread(popupThr, popupThread, p)
 
 proc generatePin6(): string =
   var b: array[4, byte]
@@ -244,6 +300,9 @@ proc createChallenge*(pm: PowerManager, action, reason: string,
   let normAct = action.strip().toLowerAscii()
   if not isValidPowerAction(normAct):
     raise newException(ValueError, "Unknown system action: " & action)
+  when not defined(windows):
+    if normAct == "hibernate_pc":
+      raise newException(ValueError, "Hibernate is only available on Windows. Use sleep_pc.")
   let cid = generateToken(16)[0 ..< 12]
   let pin = generatePin6()
   let effGrace = if graceMs > 0: max(250, graceMs) else: pm.defaultGraceMs
@@ -322,11 +381,11 @@ proc schedulePowerAction*(pm: PowerManager, action: string, graceMs: int = 0) {.
     raise newException(ValueError, "Unknown system action: " & action)
   let effGrace = if graceMs > 0: max(250, graceMs) else: pm.defaultGraceMs
 
-  let cancelEv = CreateEventW(nil, TRUE, FALSE, nil)
+  let cancelEv = createCancelEvent()
   if cancelEv == 0:
     raise newException(OSError, "CreateEventW failed for power timer.")
-  var dupEv: HANDLE = 0
-  if DuplicateHandle(GetCurrentProcess(), cancelEv, GetCurrentProcess(), addr dupEv, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
+  let dupEv = duplicateEvent(cancelEv)
+  if dupEv == 0:
     discard CloseHandle(cancelEv)
     raise newException(OSError, "DuplicateHandle failed for power timer.")
 

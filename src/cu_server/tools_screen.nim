@@ -3,12 +3,9 @@
 ## and supercharged run_actions batch executor.
 
 import std/[base64, json, locks, math, monotimes, options, os, strutils, times]
-import winim/lean
-import winim/inc/uiautomation
-import nim_wincap/[types as wctypes, dpi, capture, diff, resize]
-import nim_winuia/[com as uiacom, types as uiatypes, patterns as uiapat, snapshot as uiasnap]
+import nim_wincap/[types as wctypes, diff, resize]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, contours, failsafe, input, path_engine, pen_input, state, vision_fast, windows]
+import ./[audit, contours, desktop, path_engine, state, vision_fast]
 
 proc getIntOr(args: JsonNode, key: string, defaultVal: int): int {.gcsafe.} =
   if args != nil and args.hasKey(key):
@@ -121,9 +118,9 @@ proc encodeWithModeLocked(
   ann.gridStep = gridStep
   ann.clickPos = clickPos
   ann.markerStyle = msBracket
-  var cursorPt: windef.POINT
-  if GetCursorPos(addr cursorPt) != 0 and clickPos.isNone:
-    ann.cursorPos = some(wctypes.Point(x: int32(cursorPt.x), y: int32(cursorPt.y)))
+  if clickPos.isNone:
+    let c = getCursorPosPhysical()
+    ann.cursorPos = some(wctypes.Point(x: c.x, y: c.y))
 
   let currScaled = if maxWidth > 0 and rawFrame.width > maxWidth: downscaleFrame(rawFrame, maxWidth) else: rawFrame
   let newHash = frameHash64(currScaled)
@@ -956,7 +953,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
       if actions.kind != JArray:
         return errorResult("'actions' must be an array.")
       let abortOnFgChange = args.getBoolOr("abort_if_foreground_changes", false)
-      let startFg = GetForegroundWindow()
+      let startFg = activeWindowId()
       let cancelFn: InputCancelCheck = proc(): bool {.gcsafe.} = ctx.isCancelled() or st.failsafe.isTripped
       let winCancelFn: WindowCancelCheck = proc(): bool {.gcsafe.} = ctx.isCancelled() or st.failsafe.isTripped
       var executed = 0
@@ -971,7 +968,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
             if ctx.isCancelled():
               return errorResult("Batch cancelled after " & $executed & " actions.")
             st.failsafe.checkAndGuard()
-            if abortOnFgChange and executed > 0 and GetForegroundWindow() != startFg:
+            if abortOnFgChange and executed > 0 and activeWindowId() != startFg:
               return errorResult("Batch aborted at step " & $executed & ": foreground window changed.")
             let op = step.getStrOr("op").toLowerAscii()
             case op
@@ -1044,8 +1041,8 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
               capturedOutputs.add(%*{"step": executed, "op": "clipboard_get", "text": clipboardGetText()})
             of "uia_click_ref":
               let refId = step.getIntOr("ref", 0)
-              var nodeInfo: uiasnap.SnapshotNode
-              var el: uiacom.ComPtr[IUIAutomationElement]
+              var nodeInfo: SnapshotNode
+              var el: UiElement
               withLock st.uiaLock:
                 el = st.snapshotStore.resolveRef(refId)
                 nodeInfo = st.snapshotStore.resolveRefNode(refId)

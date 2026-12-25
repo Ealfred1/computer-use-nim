@@ -4,7 +4,7 @@
 
 import std/[json, options, times]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, failsafe, state, system_actions]
+import ./[audit, desktop, state, system_actions]
 
 proc annDestructive(title: string): Option[McpToolAnnotations] =
   some(McpToolAnnotations(title: some(title), readOnlyHint: some(false), destructiveHint: some(true)))
@@ -27,7 +27,7 @@ proc runWithProgressAndSchedule(ctx: McpRequestContext, st: AppState, pm: PowerM
 proc registerDirectPowerTool(mcp: McpServer, st: AppState, pm: PowerManager, actName: string) =
   mcp.registerTool(
     actName,
-    "Execute Windows system action '" & actName & "' after streaming progress and a short cancellable grace delay.",
+    "Execute system action '" & actName & "' after streaming progress and a short cancellable grace delay.",
     %*{
       "type": "object",
       "properties": {

@@ -86,6 +86,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       "properties": {"session": {"type": "string"}, "button": {"type": "string"}}
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let sid = args["session"].getStr()
       let btn = args["button"].getStr()
       var hw: int64 = 0
@@ -141,6 +142,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Create a new Excel workbook and return its handle index and sheet list.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let wb = xl.createWorkbook()
       var sheets = newJArray()
@@ -158,6 +160,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       "properties": {"session": {"type": "string"}, "path": {"type": "string"}, "read_only": {"type": "boolean"}}
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let ro = args.hasKey("read_only") and args["read_only"].kind == JBool and args["read_only"].getBool()
       let wb = xl.openWorkbook(args["path"].getStr(), ro)
@@ -180,6 +183,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       var grid: CellGrid = @[]
       for rowNode in args["values"]:
@@ -228,6 +232,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       xl.setFormula(args["workbook"].getInt(), args["sheet"].getStr(), args["cell"].getStr(), args["formula"].getStr())
       okText($(%*{"ok": true})),
@@ -243,6 +248,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       "properties": {"session": {"type": "string"}, "full_rebuild": {"type": "boolean"}}
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let full = args.hasKey("full_rebuild") and args["full_rebuild"].kind == JBool and args["full_rebuild"].getBool()
       xl.calculate(-1, full)
@@ -262,6 +268,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let name = if args.hasKey("name") and args["name"].kind == JString: args["name"].getStr() else: ""
       xl.createTable(args["workbook"].getInt(), args["sheet"].getStr(), args["range"].getStr(), name)
@@ -341,6 +348,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       xl.copyRange(args["workbook"].getInt(), args["sheet"].getStr(), args["range"].getStr())
       okText($(%*{"ok": true})),
@@ -359,6 +367,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       xl.copyChart(args["workbook"].getInt(), args["sheet"].getStr(), args["chart_name"].getStr())
       okText($(%*{"ok": true})),
@@ -374,6 +383,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       "properties": {"session": {"type": "string"}, "workbook": {"type": "integer"}, "path": {"type": "string"}}
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let path = if args.hasKey("path") and args["path"].kind == JString: args["path"].getStr() else: ""
       xl.saveWorkbook(args["workbook"].getInt(), path)
@@ -393,6 +403,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let xl = getExcel(st, args["session"].getStr())
       let sh = if args.hasKey("sheet") and args["sheet"].kind == JString: args["sheet"].getStr() else: ""
       xl.exportPdf(args["workbook"].getInt(), args["path"].getStr(), sh)
@@ -405,6 +416,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Close an Excel session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let sid = args["session"].getStr()
       var xl: ExcelClient
       {.gcsafe.}:
@@ -451,6 +463,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Create a new blank Word document.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       let doc = wd.createDocument()
       okText($(%*{"document": doc})),
@@ -469,6 +482,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       wd.appendHeading(args["document"].getInt(), args["level"].getInt(), args["text"].getStr())
       okText($(%*{"ok": true})),
@@ -484,6 +498,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       "properties": {"session": {"type": "string"}, "document": {"type": "integer"}, "text": {"type": "string"}}
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       wd.appendParagraph(args["document"].getInt(), args["text"].getStr())
       okText($(%*{"ok": true})),
@@ -502,6 +517,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       var rows: seq[seq[string]] = @[]
       for rn in args["rows"]:
@@ -527,6 +543,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       let fmt = case (if args.hasKey("format") and args["format"].kind == JString: args["format"].getStr().toLowerAscii() else: "excel_embed")
         of "excel_link": pfExcelLink
@@ -553,6 +570,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       let mc = args.hasKey("match_case") and args["match_case"].kind == JBool and args["match_case"].getBool()
       let ok = wd.replaceAll(args["document"].getInt(), args["find"].getStr(), args["replace"].getStr(), mc)
@@ -580,6 +598,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Update all Tables of Contents in a Word document.",
     %*{"type": "object", "required": ["session", "document"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       wd.updateTablesOfContents(args["document"].getInt())
       okText($(%*{"ok": true})),
@@ -591,6 +610,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Save a Word document (or SaveAs2 when path is given).",
     %*{"type": "object", "required": ["session", "document"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}, "path": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       let path = if args.hasKey("path") and args["path"].kind == JString: args["path"].getStr() else: ""
       wd.saveDocument(args["document"].getInt(), path)
@@ -603,6 +623,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Export a Word document to PDF.",
     %*{"type": "object", "required": ["session", "document", "path"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}, "path": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let wd = getWord(st, args["session"].getStr())
       wd.exportPdf(args["document"].getInt(), args["path"].getStr())
       okText($(%*{"ok": true, "path": args["path"].getStr()})),
@@ -614,6 +635,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Close a Word session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let sid = args["session"].getStr()
       var wd: WordClient
       {.gcsafe.}:
@@ -660,6 +682,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Create a new PowerPoint presentation.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       let pres = ppt.createPresentation()
       okText($(%*{"presentation": pres})),
@@ -680,6 +703,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       let lay = case (if args.hasKey("layout") and args["layout"].kind == JString: args["layout"].getStr().toLowerAscii() else: "title_content")
         of "title": ppTitle
@@ -709,6 +733,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       let l = if args.hasKey("left") and args["left"].kind in {JFloat, JInt}: args["left"].getFloat() else: -1.0
       let t = if args.hasKey("top") and args["top"].kind in {JFloat, JInt}: args["top"].getFloat() else: -1.0
@@ -729,6 +754,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       ppt.setSpeakerNotes(args["presentation"].getInt(), args["slide"].getInt(), args["notes"].getStr())
       okText($(%*{"ok": true})),
@@ -740,6 +766,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Save a PowerPoint presentation as .pptx.",
     %*{"type": "object", "required": ["session", "presentation"], "properties": {"session": {"type": "string"}, "presentation": {"type": "integer"}, "path": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       let path = if args.hasKey("path") and args["path"].kind == JString: args["path"].getStr() else: ""
       ppt.savePresentation(args["presentation"].getInt(), path)
@@ -752,6 +779,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Export a PowerPoint presentation to PDF.",
     %*{"type": "object", "required": ["session", "presentation", "path"], "properties": {"session": {"type": "string"}, "presentation": {"type": "integer"}, "path": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let ppt = getPpt(st, args["session"].getStr())
       ppt.exportPdf(args["presentation"].getInt(), args["path"].getStr())
       okText($(%*{"ok": true, "path": args["path"].getStr()})),
@@ -763,6 +791,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     "Close a PowerPoint session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
       let sid = args["session"].getStr()
       var ppt: PowerPointClient
       {.gcsafe.}:

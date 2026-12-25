@@ -1,10 +1,9 @@
 ## Clipboard, window lifecycle, lock-target (same-PID modal aware), hotkeys, status, and failsafe reset tools.
 
 import std/[json, locks, options, tables]
-import winim/lean
 import nim_mcp/[types as mcptypes, server]
 import nim_wincap/[types as wctypes, encode_webp]
-import ./[audit, failsafe, hotkeys, input, shake_detector, state, system_actions, windows]
+import ./[audit, desktop, hotkeys, shake_detector, state, system_actions, safety_policy]
 
 proc winToJson(w: WindowSummary): JsonNode =
   %*{
@@ -314,6 +313,16 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
       }
     },
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      var touched: seq[string] = @[]
+      if args.hasKey("hotkeys") and args["hotkeys"].kind == JObject:
+        for k, _ in args["hotkeys"]: touched.add(k)
+      elif args.hasKey("hotkeys") and args["hotkeys"].kind == JArray:
+        for item in args["hotkeys"]:
+          if item.kind == JObject and item.hasKey("action"): touched.add(item["action"].getStr())
+      let refusal = hotkeyChangeRefusal(touched, args.hasKey("mouse_shake"), st.cfg.allowAgentReset)
+      if refusal.len > 0:
+        st.audit.record(ctx.clientLabel, "set_hotkeys", "refused", 0, args)
+        return errorResult(refusal)
       if args.hasKey("hotkeys") and args["hotkeys"].kind in {JObject, JArray}:
         let updated = parseHotkeyConfigJson(args["hotkeys"], st.failsafe.getHotkeyBindings())
         st.failsafe.updateHotkeyBindings(updated)
@@ -384,9 +393,14 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
 
   mcp.registerTool(
     "reset_failsafe",
-    "Clear a tripped emergency failsafe flag (including human mouse-shake takeover) so input can resume.",
+    "Clear a tripped emergency stop. A stop raised by a person can only be cleared by that person (reset hotkey), unless the server allows agent reset.",
     %*{"type": "object", "properties": {}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      if st.failsafe.isTripped and not agentMayReset($st.failsafe.getTripReason(), st.cfg.allowAgentReset):
+        st.audit.record(ctx.clientLabel, "reset_failsafe", "refused", 0, args)
+        let bindings = st.failsafe.getHotkeyBindings()
+        let i = findBinding(bindings, "failsafe_reset")
+        return errorResult(resetRefusedMessage(if i >= 0: bindings[i].spec else: "the reset hotkey"))
       st.failsafe.reset()
       st.audit.record(ctx.clientLabel, "reset_failsafe", "ok", 0, args)
       okText($(%*{"failsafe_tripped": false, "failsafe_reason": "none"})),

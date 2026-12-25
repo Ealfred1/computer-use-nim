@@ -3,7 +3,9 @@
 import std/[httpclient, json, net, os, sets, strutils, unittest]
 import nim_mcp/[security, server, stdio, http]
 import ../src/cu_server/[config, state, system_actions,
-                         tools_screen, tools_window, tools_uia, tools_office, tools_system]
+                         tools_screen, tools_window, tools_uia, tools_system]
+when defined(windows):
+  import ../src/cu_server/tools_office
 
 proc makeTestServer(allowSys: bool = false): tuple[st: AppState, pm: PowerManager, mcp: McpServer] =
   var cfg = defaultServerConfig()
@@ -15,7 +17,8 @@ proc makeTestServer(allowSys: bool = false): tuple[st: AppState, pm: PowerManage
   registerScreenTools(mcp, st)
   registerWindowTools(mcp, st, pm)
   registerUiaTools(mcp, st)
-  registerOfficeTools(mcp, st)
+  when defined(windows):
+    registerOfficeTools(mcp, st)
   registerSystemTools(mcp, st, pm)
   (st, pm, mcp)
 
@@ -42,9 +45,10 @@ suite "computer-use-nim server integration":
       names.incl(t["name"].getStr())
     check "screenshot" in names
     check "uia_snapshot" in names
-    check "excel_open" in names
-    check "word_open" in names
-    check "ppt_open" in names
+    when defined(windows):
+      when defined(windows): check "excel_open" in names
+    when defined(windows): check "word_open" in names
+    when defined(windows): check "ppt_open" in names
     check "request_system_action" in names
     check "sleep_pc" notin names
 
@@ -63,7 +67,8 @@ suite "computer-use-nim server integration":
     let httpCfg = newHttpConfig(host = "127.0.0.1", port = 18799, path = "/mcp", security = sec)
     let tr = newHttpTransport(mcp, httpCfg)
     var th: Thread[HttpTransport]
-    proc serveProc(t: HttpTransport) {.thread.} = t.start()
+    proc serveProc(t: HttpTransport) {.thread.} =
+      {.cast(gcsafe).}: t.start()   # Nim 2.2.0 needs telling
     createThread(th, serveProc, tr)
     sleep(150)
     defer:

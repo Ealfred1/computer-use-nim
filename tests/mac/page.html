@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CUTEST ready</title>
+<style>body{font:16px -apple-system;margin:24px} input,button,textarea{font:inherit;display:block;margin:10px 0;width:360px} label{display:block}</style>
+<input id="msg" aria-label="Message box">
+<input type="password" aria-label="Secret box" value="hunter2-secret">
+<button id="go">Press me</button>
+<label><input id="ok" type="checkbox" style="display:inline;width:auto"> Agree to terms</label>
+<div style="height:1600px"></div>
+<p>Bottom of the page</p>
+<script>
+// The window title is the record of what really happened, readable from outside.
+const s = {p: 0, c: 0, y: 0, t: ""}
+const show = () => document.title = `CUTEST ${s.p}${s.c}${s.y} ${s.t}`
+go.onclick = () => { s.p++; show() }
+ok.onchange = () => { s.c = ok.checked ? 1 : 0; show() }
+msg.oninput = () => { s.t = msg.value; show() }
+onscroll = () => { s.y = scrollY > 50 ? 1 : 0; show() }
+show()
+</script>

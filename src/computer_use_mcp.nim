@@ -6,6 +6,8 @@ import ./cu_server/[config, state, system_actions,
                     tools_screen, tools_window, tools_uia, tools_system]
 when not defined(noOffice):
   import ./cu_server/tools_office
+elif not defined(windows):
+  import ./cu_server/tools_office_files
 
 const
   CoreTools = toHashSet([
@@ -45,11 +47,18 @@ proc makeProfileFilter(profile: string): ToolFilterFn =
       (n in CoreTools) or (n in CreativeExtras)
     else: true
 
+const
+  CommonAdvice = " Prefer get_screen_state, element refs (uia_snapshot/uia_click_ref/uia_invoke), wait_for_screen_change, find_color, loupe_at and run_actions batches before repeated screenshots. Shaking the mouse hard, or ctrl+alt+shift+esc, stops the agent; only the person can clear that stop."
+  serverInstructions =
+    when defined(windows): "Windows desktop automation MCP server. Office tools drive the live apps." & CommonAdvice
+    elif defined(macosx): "macOS desktop automation MCP server. Use cmd (not ctrl) for app shortcuts. Office tools work on .xlsx/.docx/.pptx files." & CommonAdvice
+    else: "Linux (X11) desktop automation MCP server. Office tools work on .xlsx/.docx/.pptx files." & CommonAdvice
+
 proc buildMcpServer*(st: AppState, pm: PowerManager): McpServer =
   result = newMcpServer(
     name = "computer-use-mcp",
     version = "0.2.0",
-    instructions = "Windows desktop automation MCP server. Prefer get_screen_state, UIA refs (uia_snapshot/uia_click_ref/uia_invoke), wait_for_screen_change, find_color, loupe_at, run_actions batches, and Office COM before falling back to repeated screenshots. Violent physical mouse shakes (2+ left-right cycles) immediately trip human-takeover failsafe.",
+    instructions = serverInstructions,
     filterToolsByScopes = true
   )
   let filt = makeProfileFilter(st.cfg.toolProfile)
@@ -60,6 +69,8 @@ proc buildMcpServer*(st: AppState, pm: PowerManager): McpServer =
   registerUiaTools(result, st)
   when not defined(noOffice):
     registerOfficeTools(result, st)
+  elif not defined(windows):
+    registerFileOfficeTools(result, st)
   registerSystemTools(result, st, pm)
 
 proc main() =

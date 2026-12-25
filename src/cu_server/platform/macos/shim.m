@@ -1,0 +1,719 @@
+// Thin C interface over the macOS frameworks used by computer-use-mcp.
+// Strings returned as char* are malloc'd; free them with cu_free.
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <ImageIO/ImageIO.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+
+#define CU_TAG 0x43554E494DLL  // marks events this server injects
+
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *wid);
+
+void cu_free(void *p) { free(p); }
+
+static char *cu_dup(NSString *s) { return strdup(s ? s.UTF8String : ""); }
+
+static char *cu_json(id obj) {
+  NSData *d = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+  if (!d) return strdup("[]");
+  char *out = malloc(d.length + 1);
+  memcpy(out, d.bytes, d.length);
+  out[d.length] = 0;
+  return out;
+}
+
+static void cu_app_init(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ CGMainDisplayID(); [NSApplication sharedApplication]; });
+}
+
+// ---- permissions -----------------------------------------------------------
+// kind: 0 screen recording, 1 accessibility, 2 post events, 3 listen events
+int cu_permission(int kind, int request) {
+  switch (kind) {
+    case 0: return request ? CGRequestScreenCaptureAccess() : CGPreflightScreenCaptureAccess();
+    case 1: {
+      NSDictionary *o = @{(__bridge id)kAXTrustedCheckOptionPrompt: @(request != 0)};
+      return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)o);
+    }
+    case 2: return request ? CGRequestPostEventAccess() : CGPreflightPostEventAccess();
+    case 3: return request ? CGRequestListenEventAccess() : CGPreflightListenEventAccess();
+  }
+  return 0;
+}
+
+// ---- displays --------------------------------------------------------------
+typedef struct { uint32_t id; double x, y, w, h, scale; int32_t isMain; } CuDisplay;
+
+int cu_displays(CuDisplay *out, int max) {
+  cu_app_init();
+  CGDirectDisplayID ids[16];
+  uint32_t n = 0;
+  if (CGGetActiveDisplayList(16, ids, &n) != kCGErrorSuccess) return 0;
+  int count = 0;
+  for (uint32_t i = 0; i < n && count < max; i++) {
+    CGRect b = CGDisplayBounds(ids[i]);
+    CGDisplayModeRef m = CGDisplayCopyDisplayMode(ids[i]);
+    double scale = 1.0;
+    if (m) {
+      size_t pw = CGDisplayModeGetPixelWidth(m), lw = CGDisplayModeGetWidth(m);
+      if (lw > 0) scale = (double)pw / (double)lw;
+      CGDisplayModeRelease(m);
+    }
+    out[count++] = (CuDisplay){ids[i], b.origin.x, b.origin.y, b.size.width, b.size.height,
+                               scale, CGDisplayIsMain(ids[i]) ? 1 : 0};
+  }
+  return count;
+}
+
+// ---- capture ---------------------------------------------------------------
+static SCShareableContent *gContent;
+static double gContentAt;
+
+static SCShareableContent *cu_content(int force, char *err, int errLen) {
+  double now = CFAbsoluteTimeGetCurrent();
+  if (!force && gContent && now - gContentAt < 2.0) return gContent;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  __block SCShareableContent *found = nil;
+  __block NSString *why = nil;
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+      completionHandler:^(SCShareableContent *c, NSError *e) {
+        found = c;
+        why = e.localizedDescription;
+        dispatch_semaphore_signal(sem);
+      }];
+  if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+    snprintf(err, errLen, "timed out waiting for the screen list");
+    return nil;
+  }
+  if (!found) snprintf(err, errLen, "%s", why ? why.UTF8String : "no screen content");
+  gContent = found;
+  gContentAt = now;
+  return found;
+}
+
+// x,y,w,h are display-local points; out receives wPx*hPx BGRA.
+int cu_capture(uint32_t displayId, double x, double y, double w, double h,
+               int wPx, int hPx, uint8_t *out, char *err, int errLen) {
+  cu_app_init();
+  @autoreleasepool {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      SCShareableContent *content = cu_content(attempt, err, errLen);
+      if (!content) return 1;
+      SCDisplay *display = nil;
+      for (SCDisplay *d in content.displays)
+        if (d.displayID == displayId) display = d;
+      if (!display) continue;
+      // Keep the approval popup (drawn by the system notification agent) out of captures.
+      NSMutableArray *hidden = [NSMutableArray array];
+      for (SCRunningApplication *a in content.applications)
+        if ([a.bundleIdentifier isEqualToString:@"com.apple.UserNotificationCenter"]) [hidden addObject:a];
+      SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
+                                                   excludingApplications:hidden exceptingWindows:@[]];
+      SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+      cfg.sourceRect = CGRectMake(x, y, w, h);
+      cfg.width = wPx;
+      cfg.height = hPx;
+      cfg.showsCursor = NO;
+      cfg.pixelFormat = 'BGRA';
+      cfg.colorSpaceName = kCGColorSpaceSRGB;
+      dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+      __block CGImageRef image = NULL;
+      __block NSString *why = nil;
+      [SCScreenshotManager captureImageWithFilter:filter configuration:cfg
+          completionHandler:^(CGImageRef img, NSError *e) {
+            if (img) image = CGImageRetain(img);
+            why = e.localizedDescription;
+            dispatch_semaphore_signal(sem);
+          }];
+      if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+        snprintf(err, errLen, "screen capture timed out");
+        return 2;
+      }
+      if (!image) {
+        snprintf(err, errLen, "%s", why ? why.UTF8String : "no image");
+        continue;
+      }
+      CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      CGContextRef ctx = CGBitmapContextCreate(out, wPx, hPx, 8, (size_t)wPx * 4, cs,
+          kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+      int rc = 3;
+      if (ctx) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, wPx, hPx), image);
+        CGContextRelease(ctx);
+        rc = 0;
+      }
+      CGColorSpaceRelease(cs);
+      CGImageRelease(image);
+      return rc;
+    }
+    return 2;
+  }
+}
+
+int cu_encode(const uint8_t *bgra, int w, int h, int jpeg, int quality, uint8_t **out, size_t *outLen) {
+  @autoreleasepool {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef prov = CGDataProviderCreateWithData(NULL, bgra, (size_t)w * h * 4, NULL);
+    CGImageRef img = CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs,
+        kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, prov, NULL, false, kCGRenderingIntentDefault);
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
+        jpeg ? CFSTR("public.jpeg") : CFSTR("public.png"), 1, NULL);
+    int rc = 1;
+    if (img && dst) {
+      NSDictionary *props = @{(__bridge id)kCGImageDestinationLossyCompressionQuality: @(quality / 100.0)};
+      CGImageDestinationAddImage(dst, img, (__bridge CFDictionaryRef)props);
+      if (CGImageDestinationFinalize(dst)) {
+        *out = malloc(data.length);
+        memcpy(*out, data.bytes, data.length);
+        *outLen = data.length;
+        rc = 0;
+      }
+    }
+    if (dst) CFRelease(dst);
+    if (img) CGImageRelease(img);
+    CGDataProviderRelease(prov);
+    CGColorSpaceRelease(cs);
+    return rc;
+  }
+}
+
+// ---- input -----------------------------------------------------------------
+static CGEventSourceRef cu_source(void) {
+  static CGEventSourceRef src;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ src = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState); });
+  return src;
+}
+
+static void cu_post(CGEventRef e, uint64_t flags) {
+  CGEventSetFlags(e, (CGEventFlags)flags);
+  CGEventSetIntegerValueField(e, kCGEventSourceUserData, CU_TAG);
+  CGEventPost(kCGHIDEventTap, e);
+  CFRelease(e);
+}
+
+void cu_cursor(double *x, double *y) {
+  CGEventRef e = CGEventCreate(NULL);
+  CGPoint p = CGEventGetLocation(e);
+  CFRelease(e);
+  *x = p.x;
+  *y = p.y;
+}
+
+// action: 0 move, 1 down, 2 up, 3 drag. button: 0 left, 1 right, 2 middle
+void cu_mouse(int action, int button, double x, double y, int clickCount, uint64_t flags) {
+  static const CGEventType types[3][4] = {
+    {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventLeftMouseDragged},
+    {kCGEventMouseMoved, kCGEventRightMouseDown, kCGEventRightMouseUp, kCGEventRightMouseDragged},
+    {kCGEventMouseMoved, kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGEventOtherMouseDragged}};
+  CGMouseButton b = button == 1 ? kCGMouseButtonRight : button == 2 ? kCGMouseButtonCenter : kCGMouseButtonLeft;
+  CGEventRef e = CGEventCreateMouseEvent(cu_source(), types[button][action], CGPointMake(x, y), b);
+  if (!e) return;
+  if (clickCount > 0) CGEventSetIntegerValueField(e, kCGMouseEventClickState, clickCount);
+  cu_post(e, flags);
+}
+
+void cu_scroll(int dy, int dx, uint64_t flags) {
+  CGEventRef e = CGEventCreateScrollWheelEvent(cu_source(), kCGScrollEventUnitLine, 2, dy, dx);
+  if (e) cu_post(e, flags);
+}
+
+void cu_key(uint16_t code, int down, uint64_t flags) {
+  CGEventRef e = CGEventCreateKeyboardEvent(cu_source(), code, down != 0);
+  if (e) cu_post(e, flags);
+}
+
+// One character per event: some apps (Calculator among them) read only the first
+// character of a key event and drop the rest.
+void cu_unicode(const uint16_t *units, int n) {
+  for (int i = 0; i < n;) {
+    int len = (units[i] >= 0xD800 && units[i] < 0xDC00 && i + 1 < n) ? 2 : 1;
+    for (int down = 1; down >= 0; down--) {
+      CGEventRef e = CGEventCreateKeyboardEvent(cu_source(), 0, down);
+      if (!e) return;
+      CGEventKeyboardSetUnicodeString(e, len, units + i);
+      cu_post(e, 0);
+    }
+    usleep(1500);
+    i += len;
+  }
+}
+
+// ---- clipboard -------------------------------------------------------------
+char *cu_clipboard_get(void) {
+  @autoreleasepool {
+    cu_app_init();
+    return cu_dup([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString]);
+  }
+}
+
+int cu_clipboard_set(const char *text) {
+  @autoreleasepool {
+    cu_app_init();
+    NSPasteboard *pb = NSPasteboard.generalPasteboard;
+    [pb clearContents];
+    return [pb setString:@(text) forType:NSPasteboardTypeString] ? 1 : 0;
+  }
+}
+
+// ---- windows ---------------------------------------------------------------
+static NSDictionary *cu_window_dict(NSDictionary *w) {
+  CGRect r = CGRectZero;
+  CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+  pid_t pid = [w[(id)kCGWindowOwnerPID] intValue];
+  NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+  return @{
+    @"id": w[(id)kCGWindowNumber] ?: @0,
+    @"pid": @(pid),
+    @"title": w[(id)kCGWindowName] ?: @"",
+    @"owner": w[(id)kCGWindowOwnerName] ?: @"",
+    @"bundle": app.bundleIdentifier ?: @"",
+    @"onscreen": w[(id)kCGWindowIsOnscreen] ?: @NO,
+    @"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
+}
+
+// Normal application windows, front to back. onlyOnScreen=0 includes minimised ones.
+char *cu_windows(int onlyOnScreen) {
+  @autoreleasepool {
+    cu_app_init();
+    CGWindowListOption opt = kCGWindowListExcludeDesktopElements |
+        (onlyOnScreen ? kCGWindowListOptionOnScreenOnly : kCGWindowListOptionAll);
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(opt, kCGNullWindowID));
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *w in list) {
+      if ([w[(id)kCGWindowLayer] intValue] != 0) continue;
+      NSDictionary *d = cu_window_dict(w);
+      if ([d[@"w"] doubleValue] < 40 || [d[@"h"] doubleValue] < 40) continue;
+      [out addObject:d];
+    }
+    return cu_json(out);
+  }
+}
+
+int cu_front_pid(void) {
+  @autoreleasepool {
+    cu_app_init();
+    AXUIElementRef sys = AXUIElementCreateSystemWide();
+    CFTypeRef app = NULL;
+    pid_t pid = 0;
+    if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute, &app) == kAXErrorSuccess && app) {
+      AXUIElementGetPid((AXUIElementRef)app, &pid);
+      CFRelease(app);
+    }
+    CFRelease(sys);
+    if (pid == 0) {
+      // Without Accessibility: the owner of the frontmost normal window.
+      NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+          kCGWindowListExcludeDesktopElements | kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+      for (NSDictionary *w in list)
+        if ([w[(id)kCGWindowLayer] intValue] == 0) return [w[(id)kCGWindowOwnerPID] intValue];
+    }
+    return pid;
+  }
+}
+
+static AXUIElementRef cu_ax_window(pid_t pid, uint32_t wid) {
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  AXUIElementSetMessagingTimeout(app, 1.5);
+  CFTypeRef wins = NULL;
+  AXUIElementRef found = NULL;
+  if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &wins) == kAXErrorSuccess && wins) {
+    for (id w in (__bridge NSArray *)wins) {
+      CGWindowID got = 0;
+      _AXUIElementGetWindow((__bridge AXUIElementRef)w, &got);
+      if (got == wid) { found = (AXUIElementRef)CFRetain((__bridge CFTypeRef)w); break; }
+    }
+    if (!found && wid == 0 && CFArrayGetCount(wins) > 0)
+      found = (AXUIElementRef)CFRetain(CFArrayGetValueAtIndex(wins, 0));
+    CFRelease(wins);
+  }
+  CFRelease(app);
+  return found;
+}
+
+// An app's main window, or 0. Neither the topmost nor the focused one will do:
+// Safari puts autofill panels above the page and gives them the focus.
+uint32_t cu_main_window(int pid) {
+  @autoreleasepool {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 0.5);
+    CFTypeRef win = NULL;
+    CGWindowID wid = 0;
+    if (AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute, &win) == kAXErrorSuccess && win) {
+      _AXUIElementGetWindow((AXUIElementRef)win, &wid);
+      CFRelease(win);
+    }
+    CFRelease(app);
+    return wid;
+  }
+}
+
+// action: 0 focus, 1 minimise, 2 restore, 3 close, 4 set frame. Returns 1 on success.
+int cu_window_action(int pid, uint32_t wid, int action, double x, double y, double w, double h) {
+  @autoreleasepool {
+    cu_app_init();
+    AXUIElementRef win = cu_ax_window(pid, wid);
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    int ok = 0;
+    if (action == 0) {
+      if (win) {
+        AXUIElementSetAttributeValue(win, kAXMinimizedAttribute, kCFBooleanFalse);
+        AXUIElementSetAttributeValue(win, kAXMainAttribute, kCFBooleanTrue);
+        AXUIElementPerformAction(win, kAXRaiseAction);
+      }
+      AXUIElementRef ax = AXUIElementCreateApplication(pid);
+      ok = AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+      CFRelease(ax);
+      if (!ok) ok = [app activateWithOptions:NSApplicationActivateAllWindows] ? 1 : 0;
+    } else if (win && (action == 1 || action == 2)) {
+      ok = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute,
+          action == 1 ? kCFBooleanTrue : kCFBooleanFalse) == kAXErrorSuccess;
+    } else if (win && action == 3) {
+      CFTypeRef button = NULL;
+      if (AXUIElementCopyAttributeValue(win, kAXCloseButtonAttribute, &button) == kAXErrorSuccess && button) {
+        ok = AXUIElementPerformAction((AXUIElementRef)button, kAXPressAction) == kAXErrorSuccess;
+        CFRelease(button);
+      }
+    } else if (win && action == 4) {
+      CGPoint p = CGPointMake(x, y);
+      CGSize s = CGSizeMake(w, h);
+      AXValueRef pv = AXValueCreate(kAXValueCGPointType, &p), sv = AXValueCreate(kAXValueCGSizeType, &s);
+      AXError a = AXUIElementSetAttributeValue(win, kAXPositionAttribute, pv);
+      AXError b = AXUIElementSetAttributeValue(win, kAXSizeAttribute, sv);
+      AXUIElementSetAttributeValue(win, kAXPositionAttribute, pv);
+      ok = a == kAXErrorSuccess && b == kAXErrorSuccess;
+      CFRelease(pv);
+      CFRelease(sv);
+    }
+    if (win) CFRelease(win);
+    return ok;
+  }
+}
+
+// Visible area of the screen containing (x, y): excludes the menu bar and Dock.
+void cu_visible_frame(double x, double y, double *ox, double *oy, double *ow, double *oh) {
+  @autoreleasepool {
+    cu_app_init();
+    double primaryH = CGDisplayBounds(CGMainDisplayID()).size.height;
+    for (NSScreen *s in NSScreen.screens) {
+      NSRect f = s.frame, v = s.visibleFrame;
+      double top = primaryH - NSMaxY(f);
+      if (x >= f.origin.x && x < NSMaxX(f) && y >= top && y < top + f.size.height) {
+        *ox = v.origin.x; *oy = primaryH - NSMaxY(v); *ow = v.size.width; *oh = v.size.height;
+        return;
+      }
+    }
+    CGRect b = CGDisplayBounds(CGMainDisplayID());
+    *ox = b.origin.x; *oy = b.origin.y; *ow = b.size.width; *oh = b.size.height;
+  }
+}
+
+// Open an app name, bundle id, file or URL without going through a shell.
+int cu_launch(const char *target, const char *args, const char *cwd) {
+  @autoreleasepool {
+    cu_app_init();
+    NSString *t = @(target);
+    NSMutableArray *argv = [NSMutableArray array];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *path = t.stringByExpandingTildeInPath;
+    if (strlen(cwd) > 0 && !path.absolutePath) path = [@(cwd) stringByAppendingPathComponent:path];
+    NSURL *url = [NSURL URLWithString:t];
+    if ([fm fileExistsAtPath:path]) [argv addObject:path];
+    else if (url.scheme.length > 1) [argv addObject:t];
+    else if ([NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:t]) [argv addObjectsFromArray:@[@"-b", t]];
+    else [argv addObjectsFromArray:@[@"-a", t]];
+    // For an app named by name or bundle id, files and addresses are things to open
+    // (that also works when it is already running). Everything else, and everything
+    // for an explicit path, is passed as command-line arguments.
+    BOOL byName = [argv.firstObject isEqual:@"-a"] || [argv.firstObject isEqual:@"-b"];
+    NSMutableArray *rest = [NSMutableArray array];
+    for (NSString *a in [@(args) componentsSeparatedByString:@"\x1f"]) {
+      if (!a.length) continue;
+      NSString *full = a.stringByExpandingTildeInPath;
+      if (byName && ![a hasPrefix:@"-"] && ([a containsString:@"://"] || (full.absolutePath && [fm fileExistsAtPath:full])))
+        [argv addObject:[a containsString:@"://"] ? a : full];
+      else
+        [rest addObject:a];
+    }
+    if (rest.count) {
+      [argv addObject:@"--args"];
+      [argv addObjectsFromArray:rest];
+    }
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+    task.arguments = argv;
+    task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![task launchAndReturnError:nil]) return 0;
+    [task waitUntilExit];
+    return task.terminationStatus == 0;
+  }
+}
+
+// ---- power and notices -----------------------------------------------------
+void cu_notice(const char *title, const char *body, double seconds) {
+  CFStringRef t = CFStringCreateWithCString(NULL, title, kCFStringEncodingUTF8);
+  CFStringRef b = CFStringCreateWithCString(NULL, body, kCFStringEncodingUTF8);
+  if (t && b)
+    CFUserNotificationDisplayNotice(seconds, kCFUserNotificationNoteAlertLevel, NULL, NULL, NULL, t, b, CFSTR("OK"));
+  if (t) CFRelease(t);
+  if (b) CFRelease(b);
+}
+
+// ---- watching the person (emergency stop) ----------------------------------
+// kind: 1 key down, 2 key up, 3 mouse delta
+typedef void (*CuTapFn)(void *ctx, int kind, int code, int dx, int dy, double x, double y);
+typedef struct { CuTapFn fn; void *ctx; CFMachPortRef port; CFRunLoopRef loop; int *stopping; } CuTap;
+
+static CGEventRef cu_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *refcon) {
+  CuTap *t = refcon;
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    CGEventTapEnable(t->port, true);
+    return e;
+  }
+  // Only a person counts: injected events carry our tag or the posting process id.
+  if (CGEventGetIntegerValueField(e, kCGEventSourceUserData) == CU_TAG ||
+      CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID) != 0)
+    return e;
+  CGPoint p = CGEventGetLocation(e);
+  int code = (int)CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode);
+  if (type == kCGEventKeyDown) t->fn(t->ctx, 1, code, 0, 0, p.x, p.y);
+  else if (type == kCGEventKeyUp) t->fn(t->ctx, 2, code, 0, 0, p.x, p.y);
+  else if (type == kCGEventFlagsChanged) {
+    CGEventFlags f = CGEventGetFlags(e);
+    uint64_t bit = 0;
+    switch (code) {
+      case 56: bit = 0x2; break;      case 60: bit = 0x4; break;      // shift
+      case 59: bit = 0x1; break;      case 62: bit = 0x2000; break;   // control
+      case 58: bit = 0x20; break;     case 61: bit = 0x40; break;     // option
+      case 55: bit = 0x8; break;      case 54: bit = 0x10; break;     // command
+      case 57: bit = kCGEventFlagMaskAlphaShift; break;
+    }
+    if (bit) t->fn(t->ctx, (f & bit) ? 1 : 2, code, 0, 0, p.x, p.y);
+  } else {
+    t->fn(t->ctx, 3, 0, (int)CGEventGetIntegerValueField(e, kCGMouseEventDeltaX),
+          (int)CGEventGetIntegerValueField(e, kCGMouseEventDeltaY), p.x, p.y);
+  }
+  return e;
+}
+
+// Blocks until *stopping becomes non-zero. Calls ready(ctx, ok) once.
+void cu_run_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping) {
+  @autoreleasepool {
+    cu_app_init();
+    static CuTap tap;
+    CuTap *t = malloc(sizeof(CuTap));
+    *t = (CuTap){fn, ctx, NULL, CFRunLoopGetCurrent(), stopping};
+    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+        CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventMouseMoved) |
+        CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventRightMouseDragged);
+    if (CGPreflightListenEventAccess() || AXIsProcessTrusted())
+      t->port = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+                                 mask, cu_tap_cb, t);
+    if (!t->port) {
+      ready(ctx, 0);
+      free(t);
+      return;
+    }
+    CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(NULL, t->port, 0);
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
+    CGEventTapEnable(t->port, true);
+    ready(ctx, 1);
+    while (!__atomic_load_n(stopping, __ATOMIC_SEQ_CST))
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    CGEventTapEnable(t->port, false);
+    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
+    CFRelease(src);
+    CFRelease(t->port);
+    free(t);
+  }
+}
+
+// ---- accessibility tree ----------------------------------------------------
+static NSMutableDictionary<NSNumber *, NSArray *> *gSnaps;
+static int64_t gNextSnap = 1;
+
+static id cu_attr(AXUIElementRef el, CFStringRef name) {
+  CFTypeRef v = NULL;
+  if (AXUIElementCopyAttributeValue(el, name, &v) != kAXErrorSuccess || !v) return nil;
+  return CFBridgingRelease(v);
+}
+
+static NSString *cu_str(id v) {
+  if ([v isKindOfClass:NSString.class]) return v;
+  if ([v isKindOfClass:NSNumber.class]) return [v stringValue];
+  if ([v isKindOfClass:NSURL.class]) return [v absoluteString];
+  return @"";
+}
+
+static NSDictionary *cu_node(AXUIElementRef el, int depth) {
+  NSArray *names = @[(id)kAXRoleAttribute, (id)kAXSubroleAttribute, (id)kAXTitleAttribute,
+      (id)kAXDescriptionAttribute, (id)kAXValueAttribute, (id)kAXEnabledAttribute,
+      (id)kAXFocusedAttribute, (id)kAXPositionAttribute, (id)kAXSizeAttribute,
+      (id)kAXIdentifierAttribute, (id)kAXHelpAttribute, (id)kAXSelectedAttribute,
+      (id)kAXExpandedAttribute];
+  CFArrayRef raw = NULL;
+  AXUIElementCopyMultipleAttributeValues(el, (__bridge CFArrayRef)names, 0, &raw);
+  if (!raw) return nil;
+  NSArray *v = CFBridgingRelease(raw);
+  id (^get)(NSUInteger) = ^id(NSUInteger i) {
+    id o = v[i];
+    if (o == (id)kCFNull) return nil;
+    if (CFGetTypeID((__bridge CFTypeRef)o) == AXValueGetTypeID() &&
+        AXValueGetType((__bridge AXValueRef)o) == kAXValueAXErrorType) return nil;
+    return o;
+  };
+  CGPoint p = CGPointZero;
+  CGSize s = CGSizeZero;
+  if (get(7)) AXValueGetValue((__bridge AXValueRef)get(7), kAXValueCGPointType, &p);
+  if (get(8)) AXValueGetValue((__bridge AXValueRef)get(8), kAXValueCGSizeType, &s);
+  NSString *subrole = cu_str(get(1));
+  BOOL password = [subrole isEqualToString:(id)kAXSecureTextFieldSubrole];
+  NSString *title = cu_str(get(2));
+  if (!title.length) title = cu_str(get(3));
+  return @{
+    @"depth": @(depth), @"role": cu_str(get(0)), @"subrole": subrole, @"name": title,
+    @"value": password ? @"" : cu_str(get(4)), @"password": @(password),
+    @"enabled": @((BOOL)(get(5) ? [get(5) boolValue] : YES)), @"focused": @([get(6) boolValue]),
+    @"id": cu_str(get(9)), @"help": cu_str(get(10)),
+    @"selected": get(11) ? @([get(11) boolValue]) : (id)kCFNull,
+    @"expanded": get(12) ? @([get(12) boolValue]) : (id)kCFNull,
+    @"x": @(p.x), @"y": @(p.y), @"w": @(s.width), @"h": @(s.height)};
+}
+
+static void cu_walk(AXUIElementRef el, int depth, int maxDepth, int maxVisit, int *visited,
+                    NSMutableArray *nodes, NSMutableArray *refs) {
+  if (*visited >= maxVisit || depth > maxDepth) return;
+  (*visited)++;
+  NSDictionary *n = cu_node(el, depth);
+  if (n) {
+    [nodes addObject:n];
+    [refs addObject:(__bridge id)el];
+  }
+  id kids = cu_attr(el, kAXChildrenAttribute);
+  if ([kids isKindOfClass:NSArray.class])
+    for (id k in kids) cu_walk((__bridge AXUIElementRef)k, depth + 1, maxDepth, maxVisit, visited, nodes, refs);
+}
+
+static BOOL cu_is_chromium_browser(pid_t pid) {
+  NSString *b = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier ?: @"";
+  for (NSString *prefix in @[ @"com.google.Chrome", @"org.chromium.", @"com.brave.Browser", @"com.microsoft.edgemac",
+                              @"company.thebrowser.", @"com.vivaldi.", @"com.operasoftware." ])
+    if ([b hasPrefix:prefix]) return YES;
+  return NO;
+}
+
+// Electron apps (VS Code, Cursor, Claude and so on) draw their whole window as a web page.
+static BOOL cu_is_electron(pid_t pid) {
+  NSURL *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleURL;
+  NSString *fw = [app.path stringByAppendingPathComponent:@"Contents/Frameworks/Electron Framework.framework"];
+  return fw && [NSFileManager.defaultManager fileExistsAtPath:fw];
+}
+
+// Whether the web content has been built: a web area with something inside it.
+static BOOL cu_has_web_page(NSArray *nodes) {
+  for (NSUInteger i = 0; i < nodes.count; i++)
+    if ([nodes[i][@"role"] isEqual:@"AXWebArea"]) return nodes.count > i + 5;
+  return NO;
+}
+
+// Returns JSON {"snap":n,"title":..,"truncated":bool,"nodes":[...]} or NULL.
+char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
+  @autoreleasepool {
+    cu_app_init();
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 1.5);
+    // Electron and Chromium apps only build their tree when asked.
+    AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    // Chromium browsers ignore that and use this one (they report an error yet act on it).
+    // Only for them: in other apps it changes how windows move.
+    BOOL chromium = cu_is_chromium_browser(pid);
+    if (chromium) AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+    CFRelease(app);
+    BOOL web = chromium || cu_is_electron(pid);
+    AXUIElementRef win = cu_ax_window(pid, wid);
+    // A browser that has just been asked to build its tree can be too busy to answer.
+    for (int again = 0; !win && web && again < 5; again++) {
+      usleep(400000);
+      win = cu_ax_window(pid, wid);
+    }
+    if (!win) return NULL;
+    NSMutableArray *nodes = [NSMutableArray array], *refs = [NSMutableArray array];
+    int visited = 0;
+    cu_walk(win, 0, maxDepth, maxVisit, &visited, nodes, refs);
+    // The first request after switching it on can arrive before the page's tree exists.
+    for (int again = 0; web && again < 8 && !cu_has_web_page(nodes); again++) {
+      usleep(400000);
+      [nodes removeAllObjects];
+      [refs removeAllObjects];
+      visited = 0;
+      cu_walk(win, 0, maxDepth, maxVisit, &visited, nodes, refs);
+    }
+    NSString *title = cu_str(cu_attr(win, kAXTitleAttribute));
+    CFRelease(win);
+    if (!gSnaps) gSnaps = [NSMutableDictionary dictionary];
+    int64_t snap = gNextSnap++;
+    gSnaps[@(snap)] = refs;
+    return cu_json(@{@"snap": @(snap), @"title": title, @"truncated": @(visited >= maxVisit), @"nodes": nodes});
+  }
+}
+
+void cu_ax_release(int64_t snap) { [gSnaps removeObjectForKey:@(snap)]; }
+
+static AXUIElementRef cu_ref(int64_t snap, int index) {
+  NSArray *refs = gSnaps[@(snap)];
+  if (!refs || index < 0 || index >= (int)refs.count) return NULL;
+  return (__bridge AXUIElementRef)refs[index];
+}
+
+// Current state of one element as JSON; "gone":true when it no longer exists.
+char *cu_ax_info(int64_t snap, int index) {
+  @autoreleasepool {
+    AXUIElementRef el = cu_ref(snap, index);
+    NSDictionary *n = el ? cu_node(el, 0) : nil;
+    if (!n || ![n[@"role"] length]) return cu_json(@{@"gone": @YES});
+    return cu_json(n);
+  }
+}
+
+int cu_ax_perform(int64_t snap, int index, const char *action) {
+  @autoreleasepool {
+    AXUIElementRef el = cu_ref(snap, index);
+    if (!el) return 0;
+    return AXUIElementPerformAction(el, (__bridge CFStringRef)@(action)) == kAXErrorSuccess;
+  }
+}
+
+int cu_ax_set_string(int64_t snap, int index, const char *attr, const char *value) {
+  @autoreleasepool {
+    AXUIElementRef el = cu_ref(snap, index);
+    if (!el) return 0;
+    return AXUIElementSetAttributeValue(el, (__bridge CFStringRef)@(attr), (__bridge CFTypeRef)@(value)) == kAXErrorSuccess;
+  }
+}
+
+int cu_ax_set_bool(int64_t snap, int index, const char *attr, int value) {
+  @autoreleasepool {
+    AXUIElementRef el = cu_ref(snap, index);
+    if (!el) return 0;
+    return AXUIElementSetAttributeValue(el, (__bridge CFStringRef)@(attr),
+        value ? kCFBooleanTrue : kCFBooleanFalse) == kAXErrorSuccess;
+  }
+}
+
+// Set a scroll area's scroll bar (0..1). axis 0 vertical, 1 horizontal. Returns new value or -1.
+double cu_ax_scroll(int64_t snap, int index, int axis, double value) {
+  @autoreleasepool {
+    AXUIElementRef el = cu_ref(snap, index);
+    if (!el) return -1;
+    id bar = cu_attr(el, axis == 0 ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute);
+    if (!bar) return -1;
+    if (value >= 0)
+      AXUIElementSetAttributeValue((__bridge AXUIElementRef)bar, kAXValueAttribute, (__bridge CFTypeRef)@(value));
+    id now = cu_attr((__bridge AXUIElementRef)bar, kAXValueAttribute);
+    return now ? [now doubleValue] : -1;
+  }
+}

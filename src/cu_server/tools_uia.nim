@@ -2,12 +2,8 @@
 ## pixel-exact uia_click_ref, verified patterns, modals, and universal failsafe/privacy guards).
 
 import std/[json, locks, math, options, strutils, times]
-import winim/lean
-import winim/inc/uiautomation
-import nim_winuia/[types as uiatypes, com as uiacom, patterns as uiapat,
-                   snapshot as uiasnap, events as uiaev, modal as uiamodal]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, failsafe, input, state, windows]
+import ./[audit, desktop, state]
 
 proc getIntOr(args: JsonNode, key: string, defaultVal: int): int {.gcsafe.} =
   if args != nil and args.hasKey(key):
@@ -37,9 +33,9 @@ proc targetHwndForUia(st: AppState, args: JsonNode): HWND {.gcsafe.} =
     withLock st.desktopLock:
       if st.lockedTarget.isSome:
         return cast[HWND](st.lockedTarget.get().hwnd)
-  GetForegroundWindow()
+  cast[HWND](activeWindowId())
 
-proc resolveEl(st: AppState, args: JsonNode): uiacom.ComPtr[IUIAutomationElement] {.gcsafe.} =
+proc resolveEl(st: AppState, args: JsonNode): UiElement {.gcsafe.} =
   let refId = args["ref"].getInt()
   let sid = if args.hasKey("snapshot_id") and args["snapshot_id"].kind == JInt: uint64(args["snapshot_id"].getBiggestInt()) else: 0'u64
   {.gcsafe.}:
@@ -80,7 +76,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
       var text = ""
       {.gcsafe.}:
         withLock st.uiaLock:
-          let prevOpt = if wantDiff: st.snapshotStore.previousForHwnd(cast[int64](hw)) else: none(uiasnap.Snapshot)
+          let prevOpt = if wantDiff: st.snapshotStore.previousForHwnd(cast[int64](hw)) else: none(Snapshot)
           let c = st.ensureUiaLocked()
           var snap = c.snapshotWindow(hw, opts)
           discard st.snapshotStore.save(snap)
@@ -124,8 +120,8 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
           if m.kind == JString and m.getStr().len > 0:
             mods.add(m.getStr())
 
-      var nodeInfo: uiasnap.SnapshotNode
-      var el: uiacom.ComPtr[IUIAutomationElement]
+      var nodeInfo: SnapshotNode
+      var el: UiElement
       {.gcsafe.}:
         withLock st.uiaLock:
           el = st.snapshotStore.resolveRef(refId, sid)

@@ -33,6 +33,7 @@ type
     defaultShotMode*: string   ## full | auto | delta
     toolProfile*: string       ## core | desktop | office | creative | all
     noHooks*: bool
+    allowAgentReset*: bool    ## let the agent clear or weaken a human emergency stop
     cornerFailsafe*: bool
     enableGzip*: bool
     maxBodyBytes*: int
@@ -73,6 +74,7 @@ proc defaultServerConfig*(): ServerConfig =
     defaultShotMode: "full",
     toolProfile: "all",
     noHooks: false,
+    allowAgentReset: false,
     cornerFailsafe: true,
     enableGzip: true,
     maxBodyBytes: 16 * 1024 * 1024,
@@ -192,6 +194,8 @@ proc parseCliArgs*(args: openArray[string]): ServerConfig =
       if p notin ["core", "desktop", "office", "creative", "all"]:
         raise newException(ValueError, "Invalid --profile (expected core, desktop, office, creative, or all): " & p)
       result.toolProfile = p
+    of "--allow-agent-reset":
+      result.allowAgentReset = true
     of "--no-hooks":
       result.noHooks = true
     of "--no-corner-failsafe":
@@ -269,6 +273,7 @@ Options:
   --no-gzip                    Disable HTTP gzip compression for JSON responses
   --max-body-mb <MB>           Max HTTP request body size (default: 16)
   --no-hooks                   Disable global keyboard/Raw Input hooks (for external HUD ownership)
+  --allow-agent-reset          Let the agent clear a human emergency stop (off by default)
   --no-corner-failsafe         Disable virtual top-left corner cursor failsafe
   --failsafe-hotkey <spec>     Emergency failsafe hotkey (default: ctrl+alt+shift+esc)
   --hotkey <action>=<spec>     Map hotkey (e.g. voice_ptt=ralt, failsafe_trip=ralt+esc) (repeatable)

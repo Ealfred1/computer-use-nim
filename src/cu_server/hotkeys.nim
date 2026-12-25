@@ -229,6 +229,7 @@ proc defaultHotkeyBindings*(): seq[HotkeyBinding] {.gcsafe.} =
   @[
     parseHotkeyBinding("voice_ptt", "ralt", mode = hkmHold, enabled = true),
     parseHotkeyBinding("failsafe_trip", "ctrl+alt+shift+esc", mode = hkmTrigger, enabled = true),
+    parseHotkeyBinding("failsafe_reset", "ctrl+alt+shift+r", mode = hkmTrigger, enabled = true),
     parseHotkeyBinding("voice_interrupt", "ralt+esc", mode = hkmTrigger, enabled = true),
     parseHotkeyBinding("model_cycle", "ralt+m", mode = hkmTrigger, enabled = true)
   ]
