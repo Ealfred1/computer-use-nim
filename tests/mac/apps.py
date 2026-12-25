@@ -148,7 +148,7 @@ def browser(s, name):
     settle(1.2)
     moved = "CUTEST" not in title()
     if moved:
-        s.expect = r"(?i)new tab|start page|favorites|untitled|" + re.escape(w.get("class_name", "?"))
+        s.expect = r"(?i)new tab|start page|favorites|untitled"  # only a brand-new, empty tab
         s.act("press_key", key="cmd+w")
         settle(1.2)
     s.expect = "CUTEST"

@@ -306,6 +306,10 @@ proc pressChord*(chord: string, holdMs: int = 0) =
   for i in countdown(codes.len - 1, 0):
     keyEvent(codes[i], false)
     sleep(2)
+  when defined(macosx):
+    # Command shortcuts run through the app's menu, which can lag behind the next key:
+    # browsers were seen deleting before "select all" had happened.
+    if codes.len > 1 and (55'i32 in codes or 54'i32 in codes): sleep(120)
 
 proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCheck = nil) =
   if text.len == 0: return
