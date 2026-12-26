@@ -21,6 +21,10 @@ exec dbus-run-session -- bash -c '
   sleep 2
   G_MESSAGES_DEBUG=all /usr/libexec/xdg-desktop-portal >/tmp/portal.log 2>&1 &
   sleep 3
+  dbus-monitor "interface=org.freedesktop.impl.portal.RemoteDesktop" "interface=org.freedesktop.impl.portal.ScreenCast" \
+    "interface=org.gnome.Mutter.ScreenCast" "interface=org.gnome.Mutter.ScreenCast.Session" \
+    "interface=org.gnome.Mutter.ScreenCast.Stream" "interface=org.gnome.Mutter.RemoteDesktop.Session,member=Start" \
+    "type=error" >/tmp/bus.log 2>&1 &
   "$@"
   status=$?
   echo "== extension errors"; grep -n -A6 -iE "JS ERROR|computer-use" /tmp/shell.log | head -30
@@ -29,6 +33,7 @@ exec dbus-run-session -- bash -c '
   echo "== pw logs"; head -30 /tmp/pipewire.log /tmp/wireplumber.log
   echo "== shell tail"; grep -iE "screen.?cast|pipewire|remote.?desktop|stream|critical|JS ERROR" /tmp/shell.log | tail -40
   grep -E "pw\.|SCREEN_CAST|REMOTE|MetaScreenCast|screen-cast" /tmp/shell.log | tail -40
+  echo "== bus"; grep -E "^(method call|method return|error|signal)|string \"|object path|uint32" /tmp/bus.log | grep -B2 -A6 -iE "screencast|ScreenCast|impl.portal|error" | cut -c1-200 | head -150
   kill $(jobs -p) 2>/dev/null
   exit $status
 ' session "$@"
