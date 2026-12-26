@@ -1,7 +1,7 @@
 # Trying it on a real GNOME computer (Wayland)
 
-For Ubuntu 24.04 or Fedora with GNOME 46 to 49. Screenshots and input are not yet
-confirmed working; the status table in [CROSS_PLATFORM_PLAN.md](CROSS_PLATFORM_PLAN.md) says where they stand.
+For Ubuntu 24.04 or Fedora with GNOME 46 to 49. So far it has only run on a virtual
+GNOME 46 screen in CI, so this is its first try on real hardware.
 
 ## Build
 
@@ -62,6 +62,10 @@ gives them back. Without the extension the server refuses to act.
 ## Known limits
 
 - Remapping the stop keys does not work on Wayland.
-- The clipboard is not supported on Wayland yet.
+- The clipboard tools are not supported on Wayland yet.
+- Characters such as é or ✓ are pasted. Copied text comes back afterwards, but a copied
+  image or file is lost, and terminals do not paste with Ctrl+V.
 - The server will not press Ctrl, Alt and Shift together, so that it cannot clear a stop.
-- Any program in your session can ask the extension for the window list.
+- While the extension is enabled, any program in your session can ask it for the window
+  list, move or close windows, and paste over the clipboard for a moment. Disable it
+  when you are not using the server.

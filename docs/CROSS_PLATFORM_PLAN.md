@@ -34,7 +34,7 @@ One codebase that builds and works on Windows, macOS and Linux, with the same to
 | macOS: stop keys and mouse shake | Tested with a person at the keyboard (`--person`): stop, refused agent reset, person reset and shake all work. |
 | macOS live Office | Not started. It needs Microsoft Office installed, and more disk space than this Mac had free (2.6 GB). Until then 12 tools (charts, PDF export, recalculation, paste) answer that they are not available. |
 | Office files (Mac and Linux) | Read and written; checked with openpyxl, python-docx, python-pptx and Quick Look. Not opened in Microsoft Office or LibreOffice. PDF export and the other app-only tools return a clear error. |
-| Wayland (GNOME first) | **Looking works, acting is refused.** `tests/gnome/live.py`, 14 of 14 on headless GNOME 46 in CI: monitors, windows, pointer position and UI elements; input, screenshots, clipboard and window changes are refused. Needs our GNOME extension installed. |
+| Wayland (GNOME first) | **Working in CI, not tried on real hardware.** `tests/gnome/live.py` on headless GNOME 46: windows, UI elements, screenshots, clicks, typing, stop keys and mouse shake. Scroll, drag, window actions, several monitors and fractional scaling are untested; the clipboard tools are refused. Steps: [GNOME_WAYLAND_TEST.md](GNOME_WAYLAND_TEST.md). |
 | CI (`.github/workflows/ci.yml`) | Written. Has never run. |
 
 Known gaps on Linux: no pen input, no percentage scrolling of UI elements, no expand or collapse of UI elements. Clipboard needs `xclip`; the power-approval popup needs `zenity` or `notify-send`. Electron apps expose UI elements only with accessibility switched on.
@@ -336,7 +336,7 @@ GNOME first (chosen 2026-12-26).
 - Portals present: RemoteDesktop 2, ScreenCast 5, Screenshot 2, Clipboard 1, InputCapture 1. GlobalShortcuts is missing.
 - Starting a remote desktop session opens a GNOME dialog and waits for a person.
 - Our small GNOME Shell extension can list, move and resize windows. Focus returns success; that it takes effect is not yet checked.
-- PipeWire reported a connection error in that headless session, so screen capture is not yet proven there.
+- Screen capture over PipeWire works there; the connection error seen was at shutdown.
 
 **Design**
 
@@ -345,10 +345,10 @@ GNOME first (chosen 2026-12-26).
 | Screen and input | One portal session (RemoteDesktop with ScreenCast). The person approves it; we save the restore token, which is replaced on each use. Whether GNOME then stays quiet is still to be tested. |
 | Screenshot | PipeWire stream from that session |
 | Mouse and keyboard | The portal's `Notify*` calls |
-| Clipboard | Clipboard portal |
+| Clipboard | Not available: the portal refuses it with GNOME 46. Characters the layout lacks are pasted through our extension |
 | Windows | Our extension (`platform/linux/gnome-extension`). Any program in the session can call it while enabled, so it needs a restriction before release. A new extension is picked up after logging out once. |
 | UI elements | AT-SPI, placed using window positions from the extension |
-| Emergency stop | In the extension, since GlobalShortcuts is missing. Telling our input from the person's needs its own experiment, and input stays off until that passes. |
+| Emergency stop | In the extension, since GlobalShortcuts is missing. It cannot tell our keys from the person's, so the server never holds Ctrl, Alt and Shift together. It borrows GNOME's two shortcuts that clash. Without its heartbeat the server refuses to act |
 | Choosing X11 or Wayland | At startup, in the running program |
 
 The server never answers the permission dialog itself.
@@ -356,8 +356,8 @@ The server never answers the permission dialog itself.
 | ID | Goal | Done when |
 |---|---|---|
 | 9.1 | Experiments on GNOME | Done, apart from PipeWire capture |
-| 9.2 | Windows and UI elements | Reading done and tested; actions wait for 9.4 |
-| 9.3 | Screen, input, clipboard through the portal | Live desktop test passes in GNOME |
+| 9.2 | Windows and UI elements | Reading tested; window actions written, not tested |
+| 9.3 | Screen and input through the portal | Passes in CI on GNOME 46 |
 | 9.4 | Stop keys and shake | A test proves the agent cannot clear a stop |
 | 9.5 | KDE and others | Later |
 

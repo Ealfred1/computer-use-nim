@@ -35,7 +35,7 @@ Zero Python virtualenvs. Zero Node runtime. Zero external DLL bundles. Compiles 
 Windows is the original target. macOS and Linux (X11) support is new; what has been verified is listed in [docs/CROSS_PLATFORM_PLAN.md](docs/CROSS_PLATFORM_PLAN.md#status). The same `nim c -d:release src/computer_use_mcp.nim` builds on each. Use Nim 2.4.4.
 
 - **macOS 14 or later:** allow Screen Recording, Accessibility and Input Monitoring for the app that runs the server.
-- **Linux:** an X11 session (not Wayland). Build packages: `libx11`, `libxtst`, `libxi`, `libxrandr`, `libpng`, `libjpeg-turbo` and `at-spi2-core` (development versions). At run time, `xclip` for the clipboard.
+- **Linux:** an X11 session, or GNOME on Wayland ([setup](docs/GNOME_WAYLAND_TEST.md), early; also needs `libpipewire`). Build packages: `libx11`, `libxtst`, `libxi`, `libxrandr`, `libpng`, `libjpeg-turbo` and `at-spi2-core` (development versions). At run time, `xclip` for the clipboard.
 - **Office tools** edit `.xlsx`, `.docx` and `.pptx` files directly on macOS and Linux.
 
 ## Build from Source
