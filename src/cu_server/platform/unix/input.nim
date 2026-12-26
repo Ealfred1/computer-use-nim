@@ -32,11 +32,16 @@ type
 var
   gFlags: uint64              ## modifiers currently held by this server
   gButton = -1                ## button currently held, so moves become drags
+  gModsHeld: set[0 .. 2]      ## Wayland: which of shift, ctrl, alt we are holding
   gLastClickAt: MonoTime
   gLastClick: tuple[x, y: int32, button: int, count: int]
 
 proc requireInput() =
-  if onWayland(): raise waylandError("use the mouse or keyboard")  # XTest would reach XWayland only
+  when not defined(macosx):
+    if onWayland():
+      var err = newString(300)
+      if cu_wl_ready(cstring(err), cint(err.len)) == 0:
+        raise newException(CatchableError, "I can't use the mouse or keyboard: " & $cstring(err))
   if not hasPostEvents() and not hasAccessibility():
     discard cu_permission(1, 1)
     raise permissionError("use the mouse or keyboard", "Accessibility")
@@ -58,6 +63,21 @@ proc parseKeyChord*(chord: string): seq[int32] {.gcsafe.} =
 
 proc keyEvent(code: int32, down: bool) =
   let bit = flagFor(code)
+  # On Wayland the shell cannot tell our keys from the person's, so never hold the three
+  # modifiers of the reset shortcut together: only a person may clear a stop.
+  when not defined(macosx):
+    if onWayland():
+      let kind = case vkForKeyCode(code)
+        of 0xA0, 0xA1: 0    # shift
+        of 0xA2, 0xA3: 1    # ctrl
+        of 0xA4, 0xA5: 2    # alt
+        else: -1
+      if kind >= 0:
+        {.gcsafe.}:
+          if not down: gModsHeld.excl(kind)
+          elif (gModsHeld + {kind}) == {0, 1, 2}:
+            raise newException(CatchableError, "On Wayland I don't press Ctrl, Alt and Shift together: that belongs to your stop keys.")
+          else: gModsHeld.incl(kind)
   {.gcsafe.}:
     if down: gFlags = gFlags or bit
     else: gFlags = gFlags and not bit

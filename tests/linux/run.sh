@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the live desktop test as root on a disposable Linux machine or VM.
 # usage: sudo tests/linux/run.sh /path/to/computer_use_mcp
-# needs: xorg-server + dummy video + libinput drivers, udev, openbox, at-spi2-core,
+# needs: libpipewire, xorg-server + dummy video + libinput drivers, udev, openbox, at-spi2-core,
 #        dbus, xclip, xwininfo, xprop, python3 with gobject (Gtk 3) and evdev.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

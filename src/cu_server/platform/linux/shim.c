@@ -46,6 +46,14 @@ static Display *dpy(void) {
 }
 
 // ---- GNOME Wayland ------------------------------------------------------------
+// Screenshots and input are in wayland.c.
+int cu_wl_ready(char *err, int errLen);
+int cu_wl_capture(double x, double y, double w, double h, int wPx, int hPx, uint8_t *out, char *err, int errLen);
+void cu_wl_motion(double x, double y);
+void cu_wl_button(int button, int down);
+void cu_wl_scroll(int axis, int steps);
+void cu_wl_key(uint32_t keysym, int down);
+
 // A Wayland program may not look at other windows, so our GNOME Shell extension answers.
 int cu_wayland(void) {
   const char *type = getenv("XDG_SESSION_TYPE");
@@ -66,10 +74,10 @@ static GVariant *ask_shell(const char *method, GVariant *args) {
 }
 
 // Permissions do not exist on X11: the question is only whether there is an X11 screen.
-// On Wayland only reading the UI (kind 1) is possible so far.
+// On Wayland the portal asks the person when first needed, and its errors say so.
 int cu_permission(int kind, int request) {
   (void)kind; (void)request;
-  if (cu_wayland()) return kind == 1;
+  if (cu_wayland()) return 1;
   return dpy() != NULL;
 }
 
@@ -109,9 +117,15 @@ int cu_displays(CuDisplay *out, int max) {
 
 int cu_capture(uint32_t displayId, double x, double y, double w, double h,
                int wPx, int hPx, uint8_t *out, char *err, int errLen) {
-  (void)w; (void)h;
   CuDisplay list[16];
   int n = cu_displays(list, 16);
+  if (cu_wayland()) {
+    for (int i = 0; i < n; i++)
+      if (list[i].id == displayId)
+        return cu_wl_capture(list[i].x + x, list[i].y + y, w, h, wPx, hPx, out, err, errLen);
+    snprintf(err, errLen, "display not found");
+    return 1;
+  }
   for (int i = 0; i < n; i++) {
     if (list[i].id != displayId) continue;
     XImage *img = XGetImage(dpy(), DefaultRootWindow(dpy()), (int)(list[i].x + x), (int)(list[i].y + y),
@@ -180,6 +194,12 @@ void cu_cursor(double *x, double *y) {
 
 void cu_mouse(int action, int button, double x, double y, int clickCount, uint64_t flags) {
   (void)clickCount; (void)flags;
+  if (cu_wayland()) {
+    cu_wl_motion(x, y);
+    if (action == 1) cu_wl_button(button, 1);
+    if (action == 2) cu_wl_button(button, 0);
+    return;
+  }
   Display *d = dpy();
   if (!d) return;
   XTestFakeMotionEvent(d, -1, (int)x, (int)y, CurrentTime);
@@ -198,6 +218,11 @@ static void cu_wheel(unsigned button, int times) {
 
 void cu_scroll(int dy, int dx, uint64_t flags) {
   (void)flags;
+  if (cu_wayland()) {  // as on X11, positive means up and left
+    cu_wl_scroll(0, -dy);
+    cu_wl_scroll(1, -dx);
+    return;
+  }
   if (!dpy()) return;
   if (dy) cu_wheel(dy > 0 ? 4 : 5, abs(dy));
   if (dx) cu_wheel(dx > 0 ? 6 : 7, abs(dx));
@@ -207,6 +232,10 @@ void cu_scroll(int dy, int dx, uint64_t flags) {
 // `code` is an X keysym on Linux.
 void cu_key(uint16_t code, int down, uint64_t flags) {
   (void)flags;
+  if (cu_wayland()) {
+    cu_wl_key(code, down);
+    return;
+  }
   Display *d = dpy();
   if (!d) return;
   KeyCode kc = XKeysymToKeycode(d, code);
@@ -236,6 +265,17 @@ static int layout_level(Display *d, KeySym ks, KeyCode *kc) {
 // the keymap some time after the key arrives, so a whole batch is assigned up front and
 // never changed until the app has had time to read it.
 void cu_unicode(const uint16_t *units, int n) {
+  if (cu_wayland()) {
+    for (int i = 0; i < n; i++) {
+      uint32_t cp = units[i];
+      if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) cp = 0x10000 + ((cp - 0xD800) << 10) + (units[++i] - 0xDC00);
+      uint32_t sym = cp == '\n' || cp == '\r' ? XK_Return : cp == '\t' ? XK_Tab : cp < 0x100 ? cp : (0x01000000 | cp);
+      cu_wl_key(sym, 1);
+      cu_wl_key(sym, 0);
+      usleep(4000);
+    }
+    return;
+  }
   Display *d = dpy();
   if (!d || n <= 0) return;
   KeySym *text = malloc(sizeof(KeySym) * n);
@@ -570,22 +610,67 @@ int cu_launch(const char *target, const char *args, const char *cwd) {
   return ok;
 }
 
+// No popup on Linux: it would appear in the agent's own screenshots, approval code and all.
+// The code is printed to the server's error output instead.
 void cu_notice(const char *title, const char *body, double seconds) {
-  char timeout[32];
-  snprintf(timeout, sizeof timeout, "--timeout=%d", (int)seconds);
-  char *argv[] = {"zenity", "--info", "--title", (char *)title, "--text", (char *)body, timeout, NULL};
-  if (!spawn_detached(argv, NULL)) {
-    char *fallback[] = {"notify-send", "-u", "critical", (char *)title, (char *)body, NULL};
-    spawn_detached(fallback, NULL);
-  }
+  (void)title; (void)body; (void)seconds;
 }
 
 // ---- watching the person (emergency stop) -----------------------------------
 // XTEST devices carry injected input (ours and other automation's); only real
 // devices count as a person.
-void cu_run_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping) {
-  if (cu_wayland()) {  // XWayland would show only some of the person's keys, which is worse than none
+typedef struct { CuTapFn fn; void *ctx; gint64 beat; int alive; } CuWatch;
+
+static void on_shell_signal(GDBusConnection *c, const gchar *sender, const gchar *path, const gchar *iface,
+                            const gchar *signal, GVariant *params, gpointer data) {
+  (void)c; (void)sender; (void)path; (void)iface;
+  CuWatch *w = data;
+  if (strcmp(signal, "Stop") == 0) w->fn(w->ctx, 4, 0, 0, 0, 0, 0);
+  else if (strcmp(signal, "Reset") == 0) w->fn(w->ctx, 5, 0, 0, 0, 0, 0);
+  else if (strcmp(signal, "Motion") == 0) {
+    int dx, dy;
+    g_variant_get(params, "(ii)", &dx, &dy);
+    w->fn(w->ctx, 3, 0, dx, dy, 0, 0);
+  } else if (strcmp(signal, "Beat") == 0) {
+    w->beat = g_get_monotonic_time();
+    if (!w->alive) { w->alive = 1; w->fn(w->ctx, 7, 0, 0, 0, 0, 0); }
+  }
+}
+
+static void cu_run_shell_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping) {
+  GMainContext *loop = g_main_context_new();
+  g_main_context_push_thread_default(loop);
+  GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  gboolean grabbed = FALSE;
+  GVariant *r = ask_shell("StopKeys", NULL);
+  if (r) {
+    g_variant_get(r, "(b)", &grabbed);
+    g_variant_unref(r);
+  }
+  if (!bus || !grabbed) {
     ready(ctx, 0);
+  } else {
+    CuWatch w = {fn, ctx, g_get_monotonic_time(), 1};
+    // Matching on the sender means only GNOME Shell itself can send these.
+    guint sub = g_dbus_connection_signal_subscribe(bus, "org.gnome.Shell", "org.computeruse.Windows", NULL,
+        "/org/computeruse/Windows", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_shell_signal, &w, NULL);
+    ready(ctx, 1);
+    while (!__atomic_load_n(stopping, __ATOMIC_SEQ_CST)) {
+      while (g_main_context_iteration(loop, FALSE)) {}
+      // Extension gone (switched off, or the screen locked): nobody can stop us, so stop acting.
+      if (w.alive && g_get_monotonic_time() - w.beat > 3 * G_USEC_PER_SEC) { w.alive = 0; fn(ctx, 6, 0, 0, 0, 0, 0); }
+      usleep(10000);
+    }
+    g_dbus_connection_signal_unsubscribe(bus, sub);
+  }
+  if (bus) g_object_unref(bus);
+  g_main_context_pop_thread_default(loop);
+  g_main_context_unref(loop);
+}
+
+void cu_run_tap(CuTapFn fn, void (*ready)(void *, int), void *ctx, int *stopping) {
+  if (cu_wayland()) {  // XWayland would show only some of the person's keys
+    cu_run_shell_tap(fn, ready, ctx, stopping);
     return;
   }
   Display *d = XOpenDisplay(NULL);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The real server in a GNOME Wayland session: looking works, acting is refused. usage: live.py <server>"""
-import json, os, re, subprocess, sys, time
+"""The real server in a GNOME Wayland session. usage: live.py <server>   (CI only: see approve.py)"""
+import json, os, re, subprocess, sys, tempfile, time
 import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib
@@ -71,7 +71,45 @@ def button_extents():
 
 
 rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "gnome", "version": "1"}})
-app = subprocess.Popen([sys.executable, os.path.join(here, "testapp.py")])
+LOG = os.path.join(tempfile.mkdtemp(), "app.log")
+open(LOG, "w").close()
+app = subprocess.Popen([sys.executable, os.path.join(here, "testapp.py"), LOG])
+
+
+def logged():
+    return open(LOG).read().splitlines()
+
+
+class Person:
+    """Keys and pointer as a person would send them: through GNOME, not through the server."""
+
+    def __init__(self):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        name = "org.gnome.Mutter.RemoteDesktop"
+        self.path = self.bus.call_sync(name, "/org/gnome/Mutter/RemoteDesktop", name, "CreateSession", None, None,
+                                       Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        self.send("Start")
+
+    def send(self, method, args=None):
+        self.bus.call_sync("org.gnome.Mutter.RemoteDesktop", self.path, "org.gnome.Mutter.RemoteDesktop.Session",
+                           method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+
+    def chord(self, *keysyms):
+        for down, keys in ((True, keysyms), (False, keysyms[::-1])):
+            for k in keys:
+                self.send("NotifyKeyboardKeysym", GLib.Variant("(ub)", (k, down)))
+                time.sleep(0.03)
+        time.sleep(0.5)
+
+    def shake(self):
+        for i in range(8):
+            for _ in range(3):
+                self.send("NotifyPointerMotionRelative", GLib.Variant("(dd)", (110.0 if i % 2 == 0 else -110.0, 0.0)))
+                time.sleep(0.02)
+        time.sleep(0.5)
+
+
+STOP, RESET = (65507, 65513, 65505, 65307), (65507, 65513, 65505, 114)
 try:
     time.sleep(5)
     print("looking")
@@ -101,15 +139,62 @@ try:
           abs(left - rect["left"]) <= 2 and abs(top + button.height - rect["bottom"]) <= 2,
           (left, top + button.height, rect))
 
-    print("acting is refused")
-    for name, tool, args in [
-            ("moving a window", "move_window", {"hwnd": hwnd, "x": 10, "y": 10, "width": 300, "height": 200}),
-            ("pressing keys", "press_key", {"key": "a"}), ("clicking", "click", {"x": 100, "y": 100}),
-            ("pressing a button", "uia_invoke", {"ref": ref}), ("screenshots", "screenshot", {}),
-            ("the clipboard", "clipboard_get", {})]:
-        ok, data = call(tool, **args)
-        check(f"refuses {name} with a reason", not ok and len(str(data)) > 30, data)
-    check("the window did not move", windows()[0]["rect"] == rect, windows())
+    print("screen")
+    approver = subprocess.Popen([sys.executable, os.path.join(here, "approve.py")])
+    ok, data = call("screenshot")
+    approver.wait(60)
+    check("takes a screenshot once the dialog is approved", ok, data)
+    ok, data = call("find_color", color="#FF0000", tolerance=40)
+    found = data.get("matches", []) if isinstance(data, dict) else []
+    check("the screenshot really shows the window", ok and found, data)
+
+    def centre(name_left, name_top, width, height):
+        return rect_origin[0] + name_left + width // 2, rect_origin[1] + name_top + height // 2
+
+    print("input")
+    rect_origin = origin
+    bx, by = centre(button.x, button.y, button.width, button.height)
+    ok, data = call("click", x=bx, y=by)
+    time.sleep(0.7)
+    check("clicks a button", ok and "pressed" in logged(), (data, logged()))
+    ok, data = call("click", x=bx, y=rect["top"] + 60)
+    time.sleep(0.5)
+    call("press_key", key="ctrl+a")
+    ok, data = call("type_text", text="typed \u2713 9")
+    time.sleep(1)
+    check("types, including a symbol", ok and "text typed \u2713 9" in logged(), (data, logged()[-4:]))
+    ok, data = call("get_cursor_pos")
+    check("the pointer is where it was sent", ok, data)
+
+    print("stop keys")
+    person = Person()
+    person.chord(*STOP)
+    presses = logged().count("pressed")
+    ok, data = call("click", x=bx, y=by)
+    check("the stop keys stop the server", not ok and "failsafe" in str(data).lower(), data)
+    ok, data = call("reset_failsafe")
+    ok, data = call("click", x=bx, y=by)
+    check("the agent cannot clear a person's stop", not ok, data)
+    ok, data = call("run_actions", actions=[{"op": "key_down", "key": "ctrl"}, {"op": "key_down", "key": "alt"},
+                                            {"op": "key_down", "key": "shift"}, {"op": "key", "key": "r"}])
+    check("nor by pressing the reset keys itself", not ok, data)
+    check("nothing was clicked while stopped", logged().count("pressed") == presses, logged())
+    person.chord(*RESET)
+    ok, data = call("click", x=bx, y=by)
+    check("the person's reset keys clear it", ok, data)
+    ok, data = call("press_key", key="ctrl+alt+shift+r")
+    check("the server never presses that combination", not ok and "stop keys" in str(data), data)
+    person.shake()
+    ok, data = call("click", x=bx, y=by)
+    check("shaking the mouse stops the server", not ok, data)
+    person.chord(*RESET)
+
+    print("extension switched off")
+    subprocess.run(["gnome-extensions", "disable", "computer-use@computer-use-nim"], check=True)
+    time.sleep(5)
+    ok, data = call("click", x=bx, y=by)
+    check("without the stop keys it will not act", not ok, data)
+
 finally:
     app.kill()
     server.stdin.close()

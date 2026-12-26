@@ -1,6 +1,10 @@
 // GNOME Wayland gives other programs no way to list or move windows; only the shell can.
 // Note: every program in your session can call this interface while it is enabled.
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const IFACE = `<node><interface name="org.computeruse.Windows">
@@ -17,7 +21,13 @@ const IFACE = `<node><interface name="org.computeruse.Windows">
     <arg type="i" direction="out" name="x"/><arg type="i" direction="out" name="y"/>
     <arg type="i" direction="out" name="width"/><arg type="i" direction="out" name="height"/></method>
   <method name="Pointer"><arg type="i" direction="out" name="x"/><arg type="i" direction="out" name="y"/></method>
+  <method name="StopKeys"><arg type="b" direction="out" name="grabbed"/></method>
+  <signal name="Stop"/><signal name="Reset"/><signal name="Beat"/>
+  <signal name="Motion"><arg type="i" name="dx"/><arg type="i" name="dy"/></signal>
 </interface></node>`;
+
+// The person's emergency stop. The server never presses these three modifiers together.
+const KEYS = {Stop: '<Control><Alt><Shift>Escape', Reset: '<Control><Alt><Shift>r'};
 
 // Numbers of the actions, shared with platform/linux/shim.c.
 const FOCUS = 0, MINIMISE = 1, RESTORE = 2, CLOSE = 3, MOVE = 4;
@@ -29,9 +39,47 @@ export default class ComputerUse extends Extension {
     enable() {
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, '/org/computeruse/Windows');
+
+        this._grabs = new Map();
+        for (const [signal, keys] of Object.entries(KEYS)) {
+            const action = global.display.grab_accelerator(keys, Meta.KeyBindingFlags.NONE);
+            if (action === Meta.KeyBindingAction.NONE)
+                continue;
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);
+            this._grabs.set(action, signal);
+        }
+        this._pressed = global.display.connect('accelerator-activated', (_display, action) => {
+            const signal = this._grabs.get(action);
+            if (signal)
+                this._dbus.emit_signal(signal, null);
+        });
+
+        // Pointer movement for the shake-to-stop gesture, and a sign of life.
+        let [lastX, lastY] = global.get_pointer();
+        this._moves = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+            const [x, y] = global.get_pointer();
+            if (x !== lastX || y !== lastY)
+                this._dbus.emit_signal('Motion', new GLib.Variant('(ii)', [x - lastX, y - lastY]));
+            [lastX, lastY] = [x, y];
+            return GLib.SOURCE_CONTINUE;
+        });
+        this._beat = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            this._dbus.emit_signal('Beat', null);
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    StopKeys() {
+        return this._grabs.size === Object.keys(KEYS).length;
     }
 
     disable() {
+        GLib.source_remove(this._moves);
+        GLib.source_remove(this._beat);
+        global.display.disconnect(this._pressed);
+        for (const action of this._grabs.keys())
+            global.display.ungrab_accelerator(action);
+        this._grabs.clear();
         this._dbus?.unexport();
         this._dbus = null;
     }

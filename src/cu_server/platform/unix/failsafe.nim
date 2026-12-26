@@ -86,6 +86,19 @@ proc onTapEvent(ctx: pointer, kind, code, dx, dy: cint, x, y: cdouble) {.cdecl, 
           withLock s.cfgLock: s.lastShake = ev
         tripShared(s, ftrMouseShake)
       return
+    case kind   # GNOME Wayland: the shell reports the stop keys themselves
+    of 4:
+      tripShared(s, ftrHotkey)
+      return
+    of 5:
+      s.tripped.store(0)
+      s.tripReason.store(int32(ord(ftrNone)))
+      discard s.eventSeq.fetchAdd(1)
+      return
+    of 6, 7:
+      s.tapState.store(if kind == 7: 1'i32 else: -1'i32)
+      return
+    else: discard
     let vk = vkForKeyCode(int32(code))
     if vk == 0: return
     for ev in s.matcher.processKeyEvent(vk, kind == 1, nowMs):

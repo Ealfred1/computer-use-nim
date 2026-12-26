@@ -7,13 +7,15 @@ when defined(macosx):
   {.compile(currentSourcePath().parentDir.parentDir / "macos" / "shim.m", "-fobjc-arc -mmacosx-version-min=14.0").}
 else:
   const
-    pkgs = "x11 xtst xi xrandr libpng libturbojpeg atspi-2 gobject-2.0 gio-2.0"
+    pkgs = "x11 xtst xi xrandr libpng libturbojpeg atspi-2 gobject-2.0 gio-2.0 gio-unix-2.0 libpipewire-0.3"
     testFlag = when defined(cuTestXtestIsHuman): " -DCU_TEST_XTEST_IS_HUMAN" else: ""
   when defined(cuGenerateOnly):   # only writing C here; another machine compiles it
     {.compile(currentSourcePath().parentDir.parentDir / "linux" / "shim.c", testFlag).}
+    {.compile: currentSourcePath().parentDir.parentDir / "linux" / "wayland.c".}
   else:
     {.passL: gorge("pkg-config --libs " & pkgs).}
     {.compile(currentSourcePath().parentDir.parentDir / "linux" / "shim.c", gorge("pkg-config --cflags " & pkgs) & testFlag).}
+    {.compile(currentSourcePath().parentDir.parentDir / "linux" / "wayland.c", gorge("pkg-config --cflags " & pkgs)).}
 
 type
   CuDisplay* {.bycopy.} = object
@@ -28,6 +30,7 @@ type
 proc cu_free*(p: pointer)
 when not defined(macosx):
   proc cu_wayland*(): cint
+  proc cu_wl_ready*(err: cstring, errLen: cint): cint
 proc cu_permission*(kind, request: cint): cint
 proc cu_displays*(outp: ptr CuDisplay, max: cint): cint
 proc cu_capture*(displayId: uint32, x, y, w, h: cdouble, wPx, hPx: cint, outp: ptr uint8, err: cstring, errLen: cint): cint
@@ -75,8 +78,7 @@ proc onWayland*(): bool {.gcsafe.} =
   else: cu_wayland() != 0
 
 proc waylandError*(what: string): ref CatchableError =
-  newException(CatchableError, "I can't " & what & " on Wayland yet. So far I can list windows and read what is in " &
-    "them on GNOME. For everything else, log in with an \"Xorg\" session.")
+  newException(CatchableError, "I can't " & what & " on Wayland yet. Log in with an \"Xorg\" session for that.")
 
 proc hasScreenRecording*(): bool = cu_permission(0, 0) != 0
 proc hasAccessibility*(): bool = cu_permission(1, 0) != 0

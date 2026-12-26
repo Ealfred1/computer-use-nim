@@ -27,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome pipewire \
             wireplumber libgl1-mesa-dri dbus-x11 at-spi2-core python3-gi gir1.2-gtk-3.0 \
-            pkg-config libx11-dev libxtst-dev libxi-dev libxrandr-dev libpng-dev libturbojpeg0-dev libatspi2.0-dev
+            pkg-config libx11-dev libxtst-dev libxi-dev libxrandr-dev libpng-dev libturbojpeg0-dev libatspi2.0-dev libpipewire-0.3-dev
       - uses: jiro4989/setup-nim-action@v2
         with:
           nim-version: 2.4.4
@@ -37,4 +37,4 @@ jobs:
       - name: Build server
         run: nim c -d:release -o:computer_use_mcp src/computer_use_mcp.nim
       - name: Live test in a headless GNOME session
-        run: timeout 240 tests/gnome/session.sh python3 -u "$PWD/tests/gnome/live.py" "$PWD/computer_use_mcp"
+        run: timeout 400 tests/gnome/session.sh python3 -u "$PWD/tests/gnome/live.py" "$PWD/computer_use_mcp"
