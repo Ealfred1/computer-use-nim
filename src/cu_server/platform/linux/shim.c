@@ -53,6 +53,9 @@ void cu_wl_motion(double x, double y);
 void cu_wl_button(int button, int down);
 void cu_wl_scroll(int axis, int steps);
 void cu_wl_key(uint32_t keysym, int down);
+char *cu_wl_clipboard_get(char *err, int errLen);
+int cu_wl_clipboard_set(const char *text, char *err, int errLen);
+void cu_wl_paste(const char *text);
 
 // A Wayland program may not look at other windows, so our GNOME Shell extension answers.
 int cu_wayland(void) {
@@ -266,14 +269,27 @@ static int layout_level(Display *d, KeySym ks, KeyCode *kc) {
 // never changed until the app has had time to read it.
 void cu_unicode(const uint16_t *units, int n) {
   if (cu_wayland()) {
-    for (int i = 0; i < n; i++) {
-      uint32_t cp = units[i];
+    // Plain ASCII is typed; anything else may be missing from the layout, where GNOME
+    // drops it silently, so runs of it are pasted.
+    GString *other = g_string_new(NULL);
+    for (int i = 0; i <= n; i++) {
+      uint32_t cp = i < n ? units[i] : 0;
       if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) cp = 0x10000 + ((cp - 0xD800) << 10) + (units[++i] - 0xDC00);
-      uint32_t sym = cp == '\n' || cp == '\r' ? XK_Return : cp == '\t' ? XK_Tab : cp < 0x100 ? cp : (0x01000000 | cp);
+      if (cp >= 0x80) {
+        g_string_append_unichar(other, cp);
+        continue;
+      }
+      if (other->len) {
+        cu_wl_paste(other->str);
+        g_string_truncate(other, 0);
+      }
+      if (i >= n) break;
+      uint32_t sym = cp == '\n' || cp == '\r' ? XK_Return : cp == '\t' ? XK_Tab : cp;
       cu_wl_key(sym, 1);
       cu_wl_key(sym, 0);
       usleep(4000);
     }
+    g_string_free(other, TRUE);
     return;
   }
   Display *d = dpy();

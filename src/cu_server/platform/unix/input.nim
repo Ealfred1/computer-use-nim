@@ -370,11 +370,21 @@ proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCh
   flush()
 
 proc clipboardGetText*(): string {.gcsafe.} =
-  if onWayland(): raise waylandError("use the clipboard")
+  when not defined(macosx):
+    if onWayland():
+      var err = newString(300)
+      let text = cu_wl_clipboard_get(cstring(err), cint(err.len))
+      if text == nil: raise newException(CatchableError, "I can't read the clipboard: " & $cstring(err))
+      return takeString(text)
   takeString(cu_clipboard_get())
 
 proc clipboardSetText*(text: string) {.gcsafe.} =
-  if onWayland(): raise waylandError("use the clipboard")
+  when not defined(macosx):
+    if onWayland():
+      var err = newString(300)
+      if cu_wl_clipboard_set(cstring(text), cstring(err), cint(err.len)) == 0:
+        raise newException(CatchableError, "I can't write the clipboard: " & $cstring(err))
+      return
   if cu_clipboard_set(cstring(text)) == 0:
     raise newException(OSError, "Failed to write the clipboard.")
 

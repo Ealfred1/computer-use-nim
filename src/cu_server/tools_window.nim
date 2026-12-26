@@ -24,7 +24,7 @@ proc ensureNotPrivate(st: AppState) {.gcsafe.} =
 proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   mcp.registerTool(
     "clipboard_get",
-    "Read Unicode text currently on the Windows clipboard.",
+    "Read Unicode text currently on the clipboard.",
     %*{"type": "object", "properties": {}},
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
       ensureNotPrivate(st)
@@ -37,7 +37,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
 
   mcp.registerTool(
     "clipboard_set",
-    "Write Unicode text to the Windows clipboard.",
+    "Write Unicode text to the clipboard.",
     %*{
       "type": "object",
       "required": ["text"],

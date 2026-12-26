@@ -35,7 +35,7 @@ win.add(box)
 
 def saw(_w, ev):
     if ev.type == Gdk.EventType.BUTTON_PRESS:
-        log.write("saw button %d at %d %d\n" % (ev.button, ev.x_root, ev.y_root))
+        log.write("saw button %s at %s\n" % (ev.get_button()[1], ev.get_root_coords()))
     elif ev.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
         log.write("saw key %s %s state %d\n" % (Gdk.keyval_name(ev.keyval),
                   "down" if ev.type == Gdk.EventType.KEY_PRESS else "up", int(ev.state)))

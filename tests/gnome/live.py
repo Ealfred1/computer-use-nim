@@ -163,11 +163,15 @@ try:
     ok, data = call("click", x=bx, y=rect["top"] + 60)
     time.sleep(0.5)
     call("press_key", key="ctrl+a")
-    ok, data = call("type_text", text="typed \u2713 9")
+    ok, data = call("type_text", text="typed \u2713 \u00e9 9")
     time.sleep(1)
-    check("types, including a symbol", ok and "text typed \u2713 9" in logged(), logged())
+    check("types, including a symbol", ok and "text typed \u2713 \u00e9 9" in logged(), logged())
     ok, data = call("get_cursor_pos")
     check("the pointer is where it was sent", ok, data)
+
+    ok, data = call("clipboard_set", text="from the clipboard \u00e9")
+    ok2, got = call("clipboard_get")
+    check("sets and reads the clipboard", ok and ok2 and "from the clipboard" in str(got), (data, got))
 
     print("stop keys")
     person = Person()

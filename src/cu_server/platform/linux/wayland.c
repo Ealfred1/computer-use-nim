@@ -4,6 +4,7 @@
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 #include <pipewire/pipewire.h>
+#include <poll.h>
 #include <spa/param/video/format-utils.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #define PATH "/org/freedesktop/portal/desktop"
 #define REMOTE "org.freedesktop.portal.RemoteDesktop"
 #define CAST "org.freedesktop.portal.ScreenCast"
+#define CLIP "org.freedesktop.portal.Clipboard"
 #define MAX_STREAMS 8
 
 typedef struct {
@@ -41,6 +43,9 @@ static int gCount;
 static struct pw_thread_loop *gLoop;
 static struct pw_context *gContext;
 static struct pw_core *gCore;
+static GMutex gClipLock;
+static char *gClipText;  // what we offer while we own the clipboard
+static gboolean gClipOn;
 
 // ---- the saved permission token -----------------------------------------------
 static char *token_path(void) {
@@ -220,7 +225,104 @@ static void stop_streams(void) {
   pw_thread_loop_unlock(gLoop);
 }
 
+// ---- clipboard ------------------------------------------------------------------
+// Another program asks for what we put on the clipboard. This can happen at any time,
+// so it is answered from its own thread.
+static void on_transfer(GDBusConnection *c, const gchar *sender, const gchar *path, const gchar *iface,
+                        const gchar *signal, GVariant *params, gpointer data) {
+  (void)c; (void)sender; (void)path; (void)iface; (void)signal; (void)data;
+  const char *session, *mime;
+  guint32 serial;
+  g_variant_get(params, "(&o&su)", &session, &mime, &serial);
+  if (!gSession || strcmp(session, gSession) != 0) return;
+  GUnixFDList *fds = NULL;
+  GVariant *r = g_dbus_connection_call_with_unix_fd_list_sync(gBus, PORTAL, PATH, CLIP, "SelectionWrite",
+      g_variant_new("(ou)", session, serial), G_VARIANT_TYPE("(h)"), G_DBUS_CALL_FLAGS_NONE, 3000,
+      NULL, &fds, NULL, NULL);
+  gboolean ok = FALSE;
+  if (r) {
+    gint32 index;
+    g_variant_get(r, "(h)", &index);
+    int fd = g_unix_fd_list_get(fds, index, NULL);
+    g_mutex_lock(&gClipLock);
+    const char *text = gClipText ? gClipText : "";
+    size_t left = strlen(text);
+    while (left > 0) {
+      ssize_t n = write(fd, text, left);
+      if (n <= 0) break;
+      text += n;
+      left -= n;
+    }
+    ok = left == 0;
+    g_mutex_unlock(&gClipLock);
+    close(fd);
+    g_variant_unref(r);
+    g_object_unref(fds);
+  }
+  GVariant *done = g_dbus_connection_call_sync(gBus, PORTAL, PATH, CLIP, "SelectionWriteDone",
+      g_variant_new("(oub)", session, serial, ok), NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+  if (done) g_variant_unref(done);
+}
+
+static gpointer clip_thread(gpointer data) {
+  (void)data;
+  GMainContext *ctx = g_main_context_new();
+  g_main_context_push_thread_default(ctx);
+  g_dbus_connection_signal_subscribe(gBus, PORTAL, CLIP, "SelectionTransfer", PATH, NULL,
+      G_DBUS_SIGNAL_FLAGS_NONE, on_transfer, NULL, NULL);
+  g_main_loop_run(g_main_loop_new(ctx, FALSE));
+  return NULL;
+}
+
+// The clipboard's text, or NULL if it holds none. Free with free().
+static char *clip_read(void) {
+  const char *mimes[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"};
+  for (int i = 0; i < 3; i++) {
+    GUnixFDList *fds = NULL;
+    GVariant *r = g_dbus_connection_call_with_unix_fd_list_sync(gBus, PORTAL, PATH, CLIP, "SelectionRead",
+        g_variant_new("(os)", gSession, mimes[i]), G_VARIANT_TYPE("(h)"), G_DBUS_CALL_FLAGS_NONE, 3000,
+        NULL, &fds, NULL, NULL);
+    if (!r) continue;
+    gint32 index;
+    g_variant_get(r, "(h)", &index);
+    int fd = g_unix_fd_list_get(fds, index, NULL);
+    g_variant_unref(r);
+    g_object_unref(fds);
+    size_t len = 0, cap = 4096;
+    char *out = malloc(cap);
+    struct pollfd p = {fd, POLLIN, 0};
+    while (poll(&p, 1, 2000) > 0) {
+      ssize_t n = read(fd, out + len, cap - len - 1);
+      if (n <= 0) break;
+      len += n;
+      if (cap - len < 1024) out = realloc(out, cap *= 2);
+    }
+    close(fd);
+    out[len] = 0;
+    if (len) return out;
+    free(out);
+  }
+  return NULL;
+}
+
+static int clip_offer(const char *text) {
+  g_mutex_lock(&gClipLock);
+  g_free(gClipText);
+  gClipText = g_strdup(text);
+  g_mutex_unlock(&gClipLock);
+  const char *mimes[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", NULL};
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&b, "{sv}", "mime_types", g_variant_new_strv(mimes, -1));
+  GVariant *r = g_dbus_connection_call_sync(gBus, PORTAL, PATH, CLIP, "SetSelection",
+      g_variant_new("(oa{sv})", gSession, &b), NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+  if (r) g_variant_unref(r);
+  return r != NULL;
+}
+
 // ---- the session ---------------------------------------------------------------
+static void warm_up(void);
+
 static int finish_start(char *err, int errLen) {
   if (gReplyCode != 0) {
     gState = 0;
@@ -273,7 +375,10 @@ static int finish_start(char *err, int errLen) {
     gState = 0;
     return 0;
   }
+  gClipOn = FALSE;
+  g_variant_lookup(gReply, "clipboard_enabled", "b", &gClipOn);
   gState = 2;
+  warm_up();
   return 1;
 }
 
@@ -319,11 +424,18 @@ static int ensure_locked(char *err, int errLen) {
       char *saved = load_token();
       if (saved && *saved) g_variant_builder_add(&b, "{sv}", "restore_token", g_variant_new_string(saved));
       g_free(saved);
+      static GThread *clip;
+      if (!clip) clip = g_thread_new("clipboard", clip_thread, NULL);
       if (step(REMOTE, "SelectDevices", g_variant_new("(oa{sv})", gSession, &b), token, err, errLen)) {
         options(&b, token, sizeof token);
         g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(1));  // monitors
         g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(TRUE));
         if (step(CAST, "SelectSources", g_variant_new("(oa{sv})", gSession, &b), token, err, errLen)) {
+          // Ask for the clipboard too; without it everything else still works.
+          GVariantBuilder none_;
+          g_variant_builder_init(&none_, G_VARIANT_TYPE("a{sv}"));
+          char ignored[200];
+          call(CLIP, "RequestClipboard", g_variant_new("(oa{sv})", gSession, &none_), ignored, sizeof ignored);
           options(&b, token, sizeof token);
           listen_for(token);
           if (call(REMOTE, "Start", g_variant_new("(osa{sv})", gSession, "", &b), err, errLen)) gState = 1;
@@ -421,4 +533,51 @@ void cu_wl_key(uint32_t keysym, int down) {
   if (gState != 2) return;
   notify("NotifyKeyboardKeysym", g_variant_new("(o@a{sv}iu)", gSession, none(), (gint32)keysym,
                                              (guint32)(down != 0)));
+}
+
+// The first event of a new virtual keyboard or pointer is lost while apps learn that the
+// device exists. Spend it on a Shift tap and a one-pixel wiggle.
+static void warm_up(void) {
+  cu_wl_key(0xffe1, 1);
+  cu_wl_key(0xffe1, 0);
+  notify("NotifyPointerMotion", g_variant_new("(o@a{sv}dd)", gSession, none(), 1.0, 0.0));
+  notify("NotifyPointerMotion", g_variant_new("(o@a{sv}dd)", gSession, none(), -1.0, 0.0));
+  g_usleep(500000);
+}
+
+// NULL with err set if the clipboard cannot be used; free() the result.
+char *cu_wl_clipboard_get(char *err, int errLen) {
+  if (!cu_wl_ready(err, errLen)) return NULL;
+  if (!gClipOn) {
+    snprintf(err, errLen, "this desktop does not share its clipboard");
+    return NULL;
+  }
+  char *text = clip_read();
+  return text ? text : strdup("");
+}
+
+int cu_wl_clipboard_set(const char *text, char *err, int errLen) {
+  if (!cu_wl_ready(err, errLen)) return 0;
+  if (!gClipOn || !clip_offer(text)) {
+    snprintf(err, errLen, "this desktop does not share its clipboard");
+    return 0;
+  }
+  return 1;
+}
+
+// Type text the keyboard layout lacks by pasting it, then put the old text back.
+void cu_wl_paste(const char *text) {
+  if (gState != 2 || !gClipOn) return;
+  char *old = clip_read();
+  if (clip_offer(text)) {
+    g_usleep(50000);
+    cu_wl_key(0xffe3, 1);
+    g_usleep(10000);
+    cu_wl_key('v', 1);
+    cu_wl_key('v', 0);
+    cu_wl_key(0xffe3, 0);
+    g_usleep(300000);
+    if (old) clip_offer(old);
+  }
+  free(old);
 }

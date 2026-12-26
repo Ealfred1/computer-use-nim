@@ -31,6 +31,8 @@ proc cu_free*(p: pointer)
 when not defined(macosx):
   proc cu_wayland*(): cint
   proc cu_wl_ready*(err: cstring, errLen: cint): cint
+  proc cu_wl_clipboard_get*(err: cstring, errLen: cint): cstring
+  proc cu_wl_clipboard_set*(text: cstring, err: cstring, errLen: cint): cint
 proc cu_permission*(kind, request: cint): cint
 proc cu_displays*(outp: ptr CuDisplay, max: cint): cint
 proc cu_capture*(displayId: uint32, x, y, w, h: cdouble, wPx, hPx: cint, outp: ptr uint8, err: cstring, errLen: cint): cint
