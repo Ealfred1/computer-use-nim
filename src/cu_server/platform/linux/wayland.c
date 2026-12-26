@@ -427,16 +427,16 @@ static int ensure_locked(char *err, int errLen) {
       static GThread *clip;
       if (!clip) clip = g_thread_new("clipboard", clip_thread, NULL);
       if (step(REMOTE, "SelectDevices", g_variant_new("(oa{sv})", gSession, &b), token, err, errLen)) {
+        // Ask for the clipboard too; without it everything else still works.
+        GVariantBuilder none_;
+        g_variant_builder_init(&none_, G_VARIANT_TYPE("a{sv}"));
+        char ignored[200];
+        if (!call(CLIP, "RequestClipboard", g_variant_new("(oa{sv})", gSession, &none_), ignored, sizeof ignored))
+          fprintf(stderr, "%s\n", ignored);
         options(&b, token, sizeof token);
         g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(1));  // monitors
         g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(TRUE));
         if (step(CAST, "SelectSources", g_variant_new("(oa{sv})", gSession, &b), token, err, errLen)) {
-          // Ask for the clipboard too; without it everything else still works.
-          GVariantBuilder none_;
-          g_variant_builder_init(&none_, G_VARIANT_TYPE("a{sv}"));
-          char ignored[200];
-          if (!call(CLIP, "RequestClipboard", g_variant_new("(oa{sv})", gSession, &none_), ignored, sizeof ignored))
-            fprintf(stderr, "%s\n", ignored);
           options(&b, token, sizeof token);
           listen_for(token);
           if (call(REMOTE, "Start", g_variant_new("(osa{sv})", gSession, "", &b), err, errLen)) gState = 1;
