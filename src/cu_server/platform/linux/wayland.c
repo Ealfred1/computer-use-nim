@@ -435,7 +435,8 @@ static int ensure_locked(char *err, int errLen) {
           GVariantBuilder none_;
           g_variant_builder_init(&none_, G_VARIANT_TYPE("a{sv}"));
           char ignored[200];
-          call(CLIP, "RequestClipboard", g_variant_new("(oa{sv})", gSession, &none_), ignored, sizeof ignored);
+          if (!call(CLIP, "RequestClipboard", g_variant_new("(oa{sv})", gSession, &none_), ignored, sizeof ignored))
+            fprintf(stderr, "%s\n", ignored);
           options(&b, token, sizeof token);
           listen_for(token);
           if (call(REMOTE, "Start", g_variant_new("(osa{sv})", gSession, "", &b), err, errLen)) gState = 1;
@@ -542,6 +543,9 @@ static void warm_up(void) {
   cu_wl_key(0xffe1, 0);
   notify("NotifyPointerMotion", g_variant_new("(o@a{sv}dd)", gSession, none(), 1.0, 0.0));
   notify("NotifyPointerMotion", g_variant_new("(o@a{sv}dd)", gSession, none(), -1.0, 0.0));
+  g_usleep(200000);
+  for (guint32 down = 2; down-- > 0;)  // BTN_TASK, which nothing uses
+    notify("NotifyPointerButton", g_variant_new("(o@a{sv}iu)", gSession, none(), 0x117, down));
   g_usleep(500000);
 }
 
@@ -564,6 +568,8 @@ int cu_wl_clipboard_set(const char *text, char *err, int errLen) {
   }
   return 1;
 }
+
+int cu_wl_can_paste(void) { return gState == 2 && gClipOn; }
 
 // Type text the keyboard layout lacks by pasting it, then put the old text back.
 void cu_wl_paste(const char *text) {

@@ -346,6 +346,11 @@ proc pressChord*(chord: string, holdMs: int = 0) =
 proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCheck = nil) =
   if text.len == 0: return
   requireInput()
+  when not defined(macosx):
+    if onWayland() and cu_wl_can_paste() == 0:
+      for r in runes(text):
+        if int(r) >= 0x80:   # GNOME would drop it without saying
+          raise newException(CatchableError, "I can only type plain English characters here, because this desktop does not share its clipboard.")
   var chunk: seq[uint16]
   template flush() =
     if chunk.len > 0:

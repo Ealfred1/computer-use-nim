@@ -31,6 +31,7 @@ proc cu_free*(p: pointer)
 when not defined(macosx):
   proc cu_wayland*(): cint
   proc cu_wl_ready*(err: cstring, errLen: cint): cint
+  proc cu_wl_can_paste*(): cint
   proc cu_wl_clipboard_get*(err: cstring, errLen: cint): cstring
   proc cu_wl_clipboard_set*(text: cstring, err: cstring, errLen: cint): cint
 proc cu_permission*(kind, request: cint): cint
