@@ -43,6 +43,7 @@ export default class ComputerUse extends Extension {
         this._grabs = new Map();
         for (const [signal, keys] of Object.entries(KEYS)) {
             const action = global.display.grab_accelerator(keys, Meta.KeyBindingFlags.NONE);
+            console.log(`computer-use: shortcut ${signal} ${keys} -> ${action}`);
             if (action === Meta.KeyBindingAction.NONE)
                 continue;
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);

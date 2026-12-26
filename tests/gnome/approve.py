@@ -29,6 +29,10 @@ def dialog():
             return app
 
 
+def label(node):
+    return (node.get_name() or "").replace("_", "")  # GTK marks keyboard letters with "_"
+
+
 def press(node):
     action = node.get_action_iface()
     return bool(action and action.get_n_actions() and action.do_action(0))
@@ -38,7 +42,7 @@ end = time.time() + 40
 while time.time() < end:
     app = dialog()
     found = list(nodes(app)) if app else []
-    share = next((n for _, n in found if (n.get_name() or "") == "Share" and "button" in n.get_role_name()), None)
+    share = next((n for _, n in found if label(n) == "Share" and "button" in n.get_role_name()), None)
     if share:
         break
     time.sleep(0.5)
@@ -56,11 +60,15 @@ for _, n in found:
     role = n.get_role_name()
     if role in ("switch", "toggle button", "check box") and not n.get_state_set().contains(Atspi.StateType.CHECKED):
         print("   turning on", role, repr(n.get_name()), press(n))
-for _, n in found:  # choose the monitor
-    if n.get_role_name() in ("list item", "table cell", "grid cell"):
+for _, n in found:  # choose what to share
+    if label(n) == "Entire Screen":
+        print("   choosing the entire screen", press(n))
+for _, n in list(nodes(dialog())):  # monitors appear as selectable cells
+    if n.get_role_name() in ("list item", "table cell", "grid cell", "toggle button") and label(n) != "Allow Remote Interaction":
         parent = n.get_parent()
         selection = parent.get_selection_iface() if parent else None
-        print("   choosing", repr(n.get_name()), selection.select_child(n.get_index_in_parent()) if selection else press(n))
+        print("   choosing", n.get_role_name(), repr(n.get_name()),
+              selection.select_child(n.get_index_in_parent()) if selection else press(n))
         break
 time.sleep(1)
 print("   share sensitive:", share.get_state_set().contains(Atspi.StateType.SENSITIVE), "pressed:", press(share))
