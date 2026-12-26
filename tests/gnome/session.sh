@@ -11,7 +11,7 @@ exec dbus-run-session -- bash -c '
   gsettings set org.gnome.shell enabled-extensions "[\"computer-use@computer-use-nim\"]"
   pipewire >/tmp/pipewire.log 2>&1 &
   wireplumber >/tmp/wireplumber.log 2>&1 &
-  gnome-shell --headless --wayland --virtual-monitor 1280x800 >/tmp/shell.log 2>&1 &
+  MUTTER_DEBUG=screen-cast,remote-desktop gnome-shell --headless --wayland --virtual-monitor 1280x800 >/tmp/shell.log 2>&1 &
   for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; done
   export WAYLAND_DISPLAY=wayland-0
   dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
@@ -25,6 +25,8 @@ exec dbus-run-session -- bash -c '
   echo "== extension errors"; grep -n -A6 -iE "JS ERROR|computer-use" /tmp/shell.log | head -30
   echo "== shell log"; grep -iE "error|warning|computer" /tmp/shell.log | head -30
   echo "== portal logs"; head -20 /tmp/portal.log /tmp/portal-gnome.log
+  echo "== pw logs"; head -30 /tmp/pipewire.log /tmp/wireplumber.log
+  echo "== shell tail"; grep -iE "screen.?cast|pipewire|remote|stream" /tmp/shell.log | head -20
   kill $(jobs -p) 2>/dev/null
   exit $status
 ' session "$@"
