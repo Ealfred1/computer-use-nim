@@ -34,7 +34,7 @@ One codebase that builds and works on Windows, macOS and Linux, with the same to
 | macOS: stop keys and mouse shake | Tested with a person at the keyboard (`--person`): stop, refused agent reset, person reset and shake all work. |
 | macOS live Office | Not started. It needs Microsoft Office installed, and more disk space than this Mac had free (2.6 GB). Until then 12 tools (charts, PDF export, recalculation, paste) answer that they are not available. |
 | Office files (Mac and Linux) | Read and written; checked with openpyxl, python-docx, python-pptx and Quick Look. Not opened in Microsoft Office or LibreOffice. PDF export and the other app-only tools return a clear error. |
-| Wayland (GNOME first) | **Paused** until the Mac is complete. Experiment done and window-control extension written; the server still says Wayland is unsupported. |
+| Wayland (GNOME first) | **Looking works, acting is refused.** `tests/gnome/live.py`, 14 of 14 on headless GNOME 46 in CI: monitors, windows, pointer position and UI elements; input, screenshots, clipboard and window changes are refused. Needs our GNOME extension installed. |
 | CI (`.github/workflows/ci.yml`) | Written. Has never run. |
 
 Known gaps on Linux: no pen input, no percentage scrolling of UI elements, no expand or collapse of UI elements. Clipboard needs `xclip`; the power-approval popup needs `zenity` or `notify-send`. Electron apps expose UI elements only with accessibility switched on.
@@ -356,7 +356,7 @@ The server never answers the permission dialog itself.
 | ID | Goal | Done when |
 |---|---|---|
 | 9.1 | Experiments on GNOME | Done, apart from PipeWire capture |
-| 9.2 | Windows and UI elements | Tools work against the extension in CI |
+| 9.2 | Windows and UI elements | Reading done and tested; actions wait for 9.4 |
 | 9.3 | Screen, input, clipboard through the portal | Live desktop test passes in GNOME |
 | 9.4 | Stop keys and shake | A test proves the agent cannot clear a stop |
 | 9.5 | KDE and others | Later |
