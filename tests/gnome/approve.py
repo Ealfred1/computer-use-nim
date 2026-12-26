@@ -53,3 +53,6 @@ for n in found:  # remote interaction, remember, and the monitor
         time.sleep(0.3)
 time.sleep(1)
 print("   share sensitive:", share.get_state_set().contains(Atspi.StateType.SENSITIVE), "pressed:", press(share))
+time.sleep(3)
+left = [label(n) for app in portals() for _, n in nodes(app) if label(n) in ("Share", "Cancel")]
+print("   dialog still open:", bool(left))

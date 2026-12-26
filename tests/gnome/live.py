@@ -19,6 +19,7 @@ def check(name, ok, detail=""):
         print("  FAIL", name, str(detail)[:1200])
 
 
+os.environ["CU_DEBUG_PORTAL"] = "1"
 server = subprocess.Popen([sys.argv[1], "--no-audit-log"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 n = 0
 

@@ -68,6 +68,11 @@ static void on_response(GDBusConnection *c, const gchar *sender, const gchar *pa
                         const gchar *signal, GVariant *params, gpointer token) {
   (void)c; (void)sender; (void)iface; (void)signal;
   if (!g_str_has_suffix(path, (const char *)token)) return;
+  if (g_getenv("CU_DEBUG_PORTAL")) {
+    gchar *text = g_variant_print(params, FALSE);
+    fprintf(stderr, "portal %s: %s\n", (const char *)token, text);
+    g_free(text);
+  }
   if (gReply) g_variant_unref(gReply);
   g_variant_get(params, "(u@a{sv})", &gReplyCode, &gReply);
   gReplied = 1;
@@ -327,6 +332,7 @@ static int ensure_locked(char *err, int errLen) {
     }
   }
   if (gState == 1) {
+    if (g_getenv("CU_DEBUG_PORTAL")) fprintf(stderr, "portal: waiting for the answer to cu%d_%d\n", (int)getpid(), gToken);
     if (wait_reply(45)) ok = finish_start(err, errLen);
     else snprintf(err, errLen, "waiting for you to approve the screen sharing dialog on this computer; then try again");
   }
