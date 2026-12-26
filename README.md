@@ -38,6 +38,13 @@ Windows is the original target. macOS and Linux (X11) support is new; what has b
 - **Linux:** an X11 session, or GNOME on Wayland ([setup](docs/GNOME_WAYLAND_TEST.md), early; also needs `libpipewire`). Build packages: `libx11`, `libxtst`, `libxi`, `libxrandr`, `libpng`, `libjpeg-turbo` and `at-spi2-core` (development versions). At run time, `xclip` for the clipboard.
 - **Office tools** edit `.xlsx`, `.docx` and `.pptx` files directly on macOS and Linux.
 
+### Mac app
+
+`deploy/mac/build-app.sh /Applications` builds **Computer Use.app**, a menu bar app that runs the server on
+this Mac only and holds the macOS permissions itself. Its menu copies the setup command for Claude Code and
+other MCP clients. The server has no model of its own and needs no API key: the client brings the model.
+The app is signed locally, so macOS asks for the permissions again after a rebuild.
+
 ## Build from Source
 
 Requires **Nim 2.4+** and MinGW-w64 GCC on Windows:
