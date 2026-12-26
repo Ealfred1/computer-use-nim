@@ -18,7 +18,7 @@ One codebase that builds and works on Windows, macOS and Linux, with the same to
 | Office | Live editing on Windows and macOS. On Linux, read and write `.xlsx`, `.docx`, `.pptx` files. |
 | Browser, Blender and other apps | Must work on each system they run on. |
 | Libraries | Cloned into `libs/`. Each is committed and pushed from its own folder, by the owner. |
-| Skydive-inspired feature | Owner will brief it **after Windows is verified**. Remind them then. |
+| Skydive-inspired feature | Briefed: its own visible cursor. See [OVERLAY_PLAN.md](OVERLAY_PLAN.md). |
 
 ## Status
 
@@ -226,7 +226,7 @@ Skydive is OpenAI's screen-control mode in the ChatGPT desktop app, launched 14 
 
 Working in background windows without taking your cursor is a separate idea that other Mac tools offer. Apple has an API for it (`CGEventPostToPid`), but reports say some apps ignore it. It is an optional later experiment.
 
-The specific Skydive feature the owner wants is still to be briefed.
+The owner chose its own visible cursor; see [OVERLAY_PLAN.md](OVERLAY_PLAN.md).
 
 ## Safety gaps to fix first
 
@@ -269,7 +269,7 @@ Each phase is small, has one goal, and ends with a check. Do them in order. Wind
 | ID | Goal | Done when |
 |---|---|---|
 | 2.1 | Full Windows check after the move | Matches the 0.4 baseline for behaviour and speed |
-| 2.2 | **Remind the owner to brief the Skydive feature** | Briefed and added to this plan |
+| 2.2 | Skydive briefing | Done 26 December 2026 |
 
 ### 3. macOS: see
 
@@ -368,7 +368,7 @@ The server never answers the permission dialog itself.
 | 10.1 | Browser protocol connection | Decided and planned separately |
 | 10.2 | Pen on macOS and Linux | Same |
 | 10.3 | Background-window control | Same |
-| 10.4 | Features from the Skydive briefing | Same |
+| 10.4 | Agent cursor and on-screen drawing (from Skydive) | See [OVERLAY_PLAN.md](OVERLAY_PLAN.md) |
 
 ## Open decisions
 
