@@ -49,6 +49,15 @@ export default class ComputerUse extends Extension {
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);
             this._grabs.set(action, signal);
         }
+        // GNOME uses the stop keys for "cycle panels backwards": borrow them while enabled.
+        const wm = new Gio.Settings({schema_id: 'org.gnome.desktop.wm.keybindings'});
+        this._borrowed = ![...this._grabs.values()].includes('Stop') &&
+            wm.get_strv('cycle-panels-backward').includes('<Shift><Control><Alt>Escape');
+        if (this._borrowed) {
+            Main.wm.setCustomKeybindingHandler('cycle-panels-backward', Shell.ActionMode.ALL,
+                () => this._dbus.emit_signal('Stop', null));
+        }
+
         this._pressed = global.display.connect('accelerator-activated', (_display, action) => {
             const signal = this._grabs.get(action);
             if (signal)
@@ -71,7 +80,7 @@ export default class ComputerUse extends Extension {
     }
 
     StopKeys() {
-        return this._grabs.size === Object.keys(KEYS).length;
+        return this._grabs.size + (this._borrowed ? 1 : 0) === Object.keys(KEYS).length;
     }
 
     disable() {
@@ -81,6 +90,11 @@ export default class ComputerUse extends Extension {
         for (const action of this._grabs.keys())
             global.display.ungrab_accelerator(action);
         this._grabs.clear();
+        if (this._borrowed) {
+            Main.wm.setCustomKeybindingHandler('cycle-panels-backward',
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+                Main.wm._startSwitcher.bind(Main.wm));
+        }
         this._dbus?.unexport();
         this._dbus = null;
     }
