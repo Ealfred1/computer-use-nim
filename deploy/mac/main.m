@@ -73,10 +73,10 @@ static NSString *const URL = @"http://127.0.0.1:8765/mcp";
   [self add:menu title:@"Restart after allowing" action:@selector(restart:) value:nil];
   [menu addItem:NSMenuItem.separatorItem];
   [self add:menu title:@"Copy Claude Code setup command" action:@selector(copyText:)
-      value:[NSString stringWithFormat:@"claude mcp add --transport http computer-use %@ --header \"Authorization: Bearer %@\"",
+      value:[NSString stringWithFormat:@"claude mcp add --scope user --transport http mac-control %@ --header \"Authorization: Bearer %@\"",
                                        URL, self.token]];
   [self add:menu title:@"Copy settings for other AI apps" action:@selector(copyText:)
-      value:[NSString stringWithFormat:@"{\n  \"mcpServers\": {\n    \"computer-use\": {\n      \"url\": \"%@\",\n      \"headers\": { \"Authorization\": \"Bearer %@\" }\n    }\n  }\n}", URL, self.token]];
+      value:[NSString stringWithFormat:@"{\n  \"mcpServers\": {\n    \"mac-control\": {\n      \"url\": \"%@\",\n      \"headers\": { \"Authorization\": \"Bearer %@\" }\n    }\n  }\n}", URL, self.token]];
   [self add:menu title:@"Show log" action:@selector(showLog:) value:nil];
   [menu addItem:NSMenuItem.separatorItem];
   [self add:menu title:@"Stop the agent: Ctrl Option Shift Esc, or shake the mouse" action:nil value:nil];
