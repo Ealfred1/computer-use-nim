@@ -47,26 +47,20 @@ while share is None and time.time() < end:
 if share is None:
     sys.exit("the dialog never appeared")
 time.sleep(1)
-for n in found:  # remote interaction, remember, and the monitor
-    if n.get_role_name() in ("check box", "toggle button", "switch") and not n.get_state_set().contains(Atspi.StateType.CHECKED):
-        print("   turning on", n.get_role_name(), repr(n.get_name()), press(n))
-        time.sleep(0.3)
-# The monitor is picked by selecting its cell in the list around the button.
-for n in found:
-    if n.get_role_name() != "toggle button":
-        continue
-    child = n
-    for _ in range(6):
-        parent = child.get_parent()
-        if parent is None:
-            break
-        selection = parent.get_selection_iface()
-        index = child.get_index_in_parent()
-        print("   above the monitor:", parent.get_role_name(), repr(parent.get_name()), "selectable:", bool(selection),
-              "index", index)
-        if selection:
-            print("   selected:", selection.select_child(index), "count now", selection.get_n_selected_children())
-        child = parent
+
+
+def on(node):
+    states = node.get_state_set()
+    return states.contains(Atspi.StateType.CHECKED) or states.contains(Atspi.StateType.PRESSED)
+
+
+for n in found:  # remote interaction and the monitor; a lone monitor may be on already
+    if n.get_role_name() in ("check box", "toggle button", "switch"):
+        was = on(n)
+        if not was:
+            press(n)
+            time.sleep(0.5)
+        print("   ", n.get_role_name(), repr(n.get_name()), "was on:", was, "now on:", on(n))
 time.sleep(1)
 print("   share sensitive:", share.get_state_set().contains(Atspi.StateType.SENSITIVE), "pressed:", press(share))
 time.sleep(3)
