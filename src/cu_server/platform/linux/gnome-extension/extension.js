@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -22,6 +23,7 @@ const IFACE = `<node><interface name="org.computeruse.Windows">
     <arg type="i" direction="out" name="width"/><arg type="i" direction="out" name="height"/></method>
   <method name="Pointer"><arg type="i" direction="out" name="x"/><arg type="i" direction="out" name="y"/></method>
   <method name="StopKeys"><arg type="b" direction="out" name="grabbed"/></method>
+  <method name="Paste"><arg type="s" direction="in" name="text"/><arg type="b" direction="out" name="ok"/></method>
   <signal name="Stop"/><signal name="Reset"/><signal name="Beat"/>
   <signal name="Motion"><arg type="i" name="dx"/><arg type="i" name="dy"/></signal>
 </interface></node>`;
@@ -87,6 +89,19 @@ export default class ComputerUse extends Extension {
         this._beat = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
             this._dbus.emit_signal('Beat', null);
             return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    // Lend the clipboard to text that is about to be pasted, then give it back.
+    PasteAsync([text], invocation) {
+        const clipboard = St.Clipboard.get_default();
+        clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, old) => {
+            clipboard.set_text(St.ClipboardType.CLIPBOARD, text);
+            invocation.return_value(new GLib.Variant('(b)', [true]));
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                clipboard.set_text(St.ClipboardType.CLIPBOARD, old ?? '');
+                return GLib.SOURCE_REMOVE;
+            });
         });
     }
 

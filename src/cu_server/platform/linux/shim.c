@@ -53,9 +53,7 @@ void cu_wl_motion(double x, double y);
 void cu_wl_button(int button, int down);
 void cu_wl_scroll(int axis, int steps);
 void cu_wl_key(uint32_t keysym, int down);
-char *cu_wl_clipboard_get(char *err, int errLen);
-int cu_wl_clipboard_set(const char *text, char *err, int errLen);
-void cu_wl_paste(const char *text);
+static void wl_paste(const char *text);
 
 // A Wayland program may not look at other windows, so our GNOME Shell extension answers.
 int cu_wayland(void) {
@@ -74,6 +72,32 @@ static GVariant *ask_shell(const char *method, GVariant *args) {
       "org.computeruse.Windows", method, args, NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
   g_object_unref(bus);
   return out;
+}
+
+static int gPasteFailed;
+
+// GNOME drops characters the layout lacks, so they are pasted. The extension puts the
+// person's clipboard text back itself, so it never leaves the shell.
+static void wl_paste(const char *text) {
+  GVariant *r = ask_shell("Paste", g_variant_new("(s)", text));
+  if (!r) {
+    gPasteFailed = 1;
+    return;
+  }
+  g_variant_unref(r);
+  usleep(50000);
+  cu_wl_key(0xffe3, 1);
+  usleep(10000);
+  cu_wl_key('v', 1);
+  cu_wl_key('v', 0);
+  cu_wl_key(0xffe3, 0);
+  usleep(700000);  // until the clipboard is back
+}
+
+int cu_wl_paste_failed(void) {
+  int failed = gPasteFailed;
+  gPasteFailed = 0;
+  return failed;
 }
 
 // Permissions do not exist on X11: the question is only whether there is an X11 screen.
@@ -280,7 +304,7 @@ void cu_unicode(const uint16_t *units, int n) {
         continue;
       }
       if (other->len) {
-        cu_wl_paste(other->str);
+        wl_paste(other->str);
         g_string_truncate(other, 0);
       }
       if (i >= n) break;

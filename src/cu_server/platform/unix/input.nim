@@ -346,15 +346,13 @@ proc pressChord*(chord: string, holdMs: int = 0) =
 proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCheck = nil) =
   if text.len == 0: return
   requireInput()
-  when not defined(macosx):
-    if onWayland() and cu_wl_can_paste() == 0:
-      for r in runes(text):
-        if int(r) >= 0x80:   # GNOME would drop it without saying
-          raise newException(CatchableError, "I can only type plain English characters here, because this desktop does not share its clipboard.")
   var chunk: seq[uint16]
   template flush() =
     if chunk.len > 0:
       cu_unicode(addr chunk[0], cint(chunk.len))
+      when not defined(macosx):
+        if onWayland() and cu_wl_paste_failed() != 0:
+          raise newException(CatchableError, "Some characters could not be typed. Update the GNOME extension, then log out and in.")
       chunk.setLen(0)
       sleep(max(3, delayMs))
       if cancelCheck != nil and cancelCheck(): return
@@ -375,21 +373,11 @@ proc typeUnicodeText*(text: string, delayMs: int = 0, cancelCheck: InputCancelCh
   flush()
 
 proc clipboardGetText*(): string {.gcsafe.} =
-  when not defined(macosx):
-    if onWayland():
-      var err = newString(300)
-      let text = cu_wl_clipboard_get(cstring(err), cint(err.len))
-      if text == nil: raise newException(CatchableError, "I can't read the clipboard: " & $cstring(err))
-      return takeString(text)
+  if onWayland(): raise waylandError("use the clipboard")
   takeString(cu_clipboard_get())
 
 proc clipboardSetText*(text: string) {.gcsafe.} =
-  when not defined(macosx):
-    if onWayland():
-      var err = newString(300)
-      if cu_wl_clipboard_set(cstring(text), cstring(err), cint(err.len)) == 0:
-        raise newException(CatchableError, "I can't write the clipboard: " & $cstring(err))
-      return
+  if onWayland(): raise waylandError("use the clipboard")
   if cu_clipboard_set(cstring(text)) == 0:
     raise newException(OSError, "Failed to write the clipboard.")
 

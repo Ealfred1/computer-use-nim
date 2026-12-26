@@ -169,10 +169,6 @@ try:
     ok, data = call("get_cursor_pos")
     check("the pointer is where it was sent", ok, data)
 
-    ok, data = call("clipboard_set", text="from the clipboard \u00e9")
-    ok2, got = call("clipboard_get")
-    check("sets and reads the clipboard", ok and ok2 and "from the clipboard" in str(got), (data, got))
-
     print("stop keys")
     person = Person()
     person.chord(*STOP)
