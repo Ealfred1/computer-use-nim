@@ -56,3 +56,7 @@ print("   share sensitive:", share.get_state_set().contains(Atspi.StateType.SENS
 time.sleep(3)
 left = [label(n) for app in portals() for _, n in nodes(app) if label(n) in ("Share", "Cancel")]
 print("   dialog still open:", bool(left))
+import subprocess
+nodes_now = subprocess.run(["pw-cli", "ls", "Node"], capture_output=True, text=True, timeout=10)
+print("   pipewire nodes:", [l.strip() for l in nodes_now.stdout.splitlines() if "node.name" in l or "media.class" in l],
+      nodes_now.stderr[:200])

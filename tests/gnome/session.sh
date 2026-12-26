@@ -12,7 +12,7 @@ exec dbus-run-session -- bash -c '
   pipewire >/tmp/pipewire.log 2>&1 &
   wireplumber >/tmp/wireplumber.log 2>&1 &
   sleep 2
-  G_MESSAGES_DEBUG=all gnome-shell --headless --wayland --virtual-monitor 1280x800 >/tmp/shell.log 2>&1 &
+  MUTTER_DEBUG=screen-cast,remote-desktop PIPEWIRE_DEBUG=2 G_MESSAGES_DEBUG=all gnome-shell --headless --wayland --virtual-monitor 1280x800 >/tmp/shell.log 2>&1 &
   for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; done
   export WAYLAND_DISPLAY=wayland-0
   dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
@@ -28,6 +28,7 @@ exec dbus-run-session -- bash -c '
   echo "== portal logs"; grep -ihE "screen.?cast|remote.?desktop|pipewire|stream|session|start|response|fail|critical" /tmp/portal.log /tmp/portal-gnome.log | tail -60
   echo "== pw logs"; head -30 /tmp/pipewire.log /tmp/wireplumber.log
   echo "== shell tail"; grep -iE "screen.?cast|pipewire|remote.?desktop|stream|critical|JS ERROR" /tmp/shell.log | tail -40
+  grep -E "pw\.|SCREEN_CAST|REMOTE|MetaScreenCast|screen-cast" /tmp/shell.log | tail -40
   kill $(jobs -p) 2>/dev/null
   exit $status
 ' session "$@"

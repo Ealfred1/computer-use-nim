@@ -121,7 +121,14 @@ proc pressModifiers*(modifiers: openArray[string]): seq[int32] =
       result.add(code)
   if result.len > 0:
     requireInput()
-    for code in result: keyEvent(code, true)
+    var held = 0
+    try:
+      for code in result:
+        keyEvent(code, true)
+        inc held
+    except CatchableError:
+      for i in countdown(held - 1, 0): keyEvent(result[i], false)
+      raise
     sleep(10)
 
 proc releaseModifiers*(codes: openArray[int32]) =
@@ -320,13 +327,17 @@ proc scrollAt*(x, y: int32, deltaY: int32 = 0, deltaX: int32 = 0, modifiers: ope
 proc pressChord*(chord: string, holdMs: int = 0) =
   requireInput()
   let codes = parseKeyChord(chord)
-  for code in codes:
-    keyEvent(code, true)
-    sleep(4)
-  if holdMs > 0: sleep(holdMs)
-  for i in countdown(codes.len - 1, 0):
-    keyEvent(codes[i], false)
-    sleep(2)
+  var held = 0
+  try:
+    for code in codes:
+      keyEvent(code, true)
+      inc held
+      sleep(4)
+    if holdMs > 0: sleep(holdMs)
+  finally:   # a refused or failed key must not leave the earlier ones down
+    for i in countdown(held - 1, 0):
+      keyEvent(codes[i], false)
+      sleep(2)
   when defined(macosx):
     # Command shortcuts run through the app's menu, which can lag behind the next key:
     # browsers were seen deleting before "select all" had happened.
