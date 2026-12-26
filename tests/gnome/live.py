@@ -16,7 +16,7 @@ def check(name, ok, detail=""):
         print("  ok  ", name)
     else:
         failures.append(name)
-        print("  FAIL", name, str(detail)[:1200])
+        print("  FAIL", name, str(detail)[:2500])
 
 
 os.environ["CU_DEBUG_PORTAL"] = "1"
@@ -158,13 +158,14 @@ try:
     bx, by = centre(button.x, button.y, button.width, button.height)
     ok, data = call("click", x=bx, y=by)
     time.sleep(0.7)
-    check("clicks a button", ok and "pressed" in logged(), (data, logged()))
+    print("       clicked at", (bx, by), "cursor", call("get_cursor_pos")[1])
+    check("clicks a button", ok and "pressed" in logged(), logged())
     ok, data = call("click", x=bx, y=rect["top"] + 60)
     time.sleep(0.5)
     call("press_key", key="ctrl+a")
     ok, data = call("type_text", text="typed \u2713 9")
     time.sleep(1)
-    check("types, including a symbol", ok and "text typed \u2713 9" in logged(), (data, logged()[-4:]))
+    check("types, including a symbol", ok and "text typed \u2713 9" in logged(), logged())
     ok, data = call("get_cursor_pos")
     check("the pointer is where it was sent", ok, data)
 

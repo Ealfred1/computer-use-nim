@@ -3,7 +3,7 @@
 import sys
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk
 
 log = open(sys.argv[1], "a", buffering=1)
 
@@ -30,6 +30,25 @@ box.pack_start(secret, False, False, 0)
 box.pack_start(patch, False, False, 0)
 box.pack_end(button, False, False, 0)
 win.add(box)
+
+
+def saw(_w, ev):
+    if ev.type == Gdk.EventType.BUTTON_PRESS:
+        log.write("saw button %d at %d %d\n" % (ev.button, ev.x_root, ev.y_root))
+    elif ev.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+        log.write("saw key %s %s state %d\n" % (Gdk.keyval_name(ev.keyval),
+                  "down" if ev.type == Gdk.EventType.KEY_PRESS else "up", int(ev.state)))
+    elif ev.type == Gdk.EventType.ENTER_NOTIFY:
+        log.write("saw pointer enter at %d %d\n" % (ev.x, ev.y))
+    return False
+
+
+def watch(event, *_):
+    saw(None, event)
+    Gtk.main_do_event(event)
+
+
+Gdk.Event.handler_set(watch)
 win.connect("destroy", Gtk.main_quit)
 win.show_all()
 entry.grab_focus()

@@ -378,9 +378,12 @@ int cu_wl_capture(double x, double y, double w, double h, int wPx, int hPx, uint
 
 // ---- input -----------------------------------------------------------------------
 static void notify(const char *method, GVariant *args) {
+  GError *e = NULL;
   GVariant *r = g_dbus_connection_call_sync(gBus, PORTAL, PATH, REMOTE, method, args, NULL,
-      G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+      G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &e);
   if (r) g_variant_unref(r);
+  else fprintf(stderr, "portal %s failed: %s\n", method, e ? e->message : "no answer");
+  g_clear_error(&e);
 }
 
 static GVariant *none(void) {
