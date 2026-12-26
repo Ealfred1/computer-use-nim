@@ -25,7 +25,19 @@ patch = Gtk.DrawingArea()
 patch.set_size_request(60, 60)
 patch.connect("draw", red)
 button = Gtk.Button(label="Press me")
-button.connect("clicked", lambda _b: log.write("pressed\n"))
+clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+
+
+def pressed(_button):
+    log.write("pressed\n")
+    if "copied" in open(sys.argv[1]).read():
+        log.write("clipboard %s\n" % clipboard.wait_for_text())
+    else:
+        clipboard.set_text("kept by the person", -1)
+        log.write("copied\n")
+
+
+button.connect("clicked", pressed)
 box.pack_start(entry, False, False, 0)
 box.pack_start(secret, False, False, 0)
 box.pack_start(patch, False, False, 0)

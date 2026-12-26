@@ -166,6 +166,9 @@ try:
     ok, data = call("type_text", text="typed \u2713 \u00e9 9")
     time.sleep(1)
     check("types, including a symbol", ok and "text typed \u2713 \u00e9 9" in logged(), logged())
+    call("click", x=bx, y=by)
+    time.sleep(0.7)
+    check("pasting leaves the person's clipboard as it was", "clipboard kept by the person" in logged(), logged()[-6:])
     ok, data = call("get_cursor_pos")
     check("the pointer is where it was sent", ok, data)
 
