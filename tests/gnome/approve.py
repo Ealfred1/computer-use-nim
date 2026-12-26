@@ -43,6 +43,11 @@ while time.time() < end:
         break
     time.sleep(0.5)
 else:
+    desk = Atspi.get_desktop(0)
+    for i in range(desk.get_child_count()):  # say what was there instead
+        app = desk.get_child_at_index(i)
+        for depth, n in list(nodes(app))[:25]:
+            print("   seen:", "  " * depth, n.get_role_name(), repr(n.get_name()))
     sys.exit("the dialog never appeared")
 time.sleep(1)
 for depth, n in found:

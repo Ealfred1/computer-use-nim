@@ -22,6 +22,7 @@ exec dbus-run-session -- bash -c '
   sleep 3
   "$@"
   status=$?
+  echo "== extension errors"; grep -n -A6 -iE "JS ERROR|computer-use" /tmp/shell.log | head -30
   echo "== shell log"; grep -iE "error|warning|computer" /tmp/shell.log | head -30
   echo "== portal logs"; head -20 /tmp/portal.log /tmp/portal-gnome.log
   kill $(jobs -p) 2>/dev/null

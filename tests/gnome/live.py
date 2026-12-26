@@ -112,6 +112,7 @@ class Person:
 STOP, RESET = (65507, 65513, 65505, 65307), (65507, 65513, 65505, 114)
 try:
     time.sleep(5)
+    print("       stop keys grabbed:", shell("StopKeys"))
     print("looking")
     ok, data = call("get_status")
     check("status", ok, data)
