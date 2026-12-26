@@ -21,12 +21,12 @@ def nodes(node, depth=0):
         yield from nodes(node.get_child_at_index(i), depth + 1)
 
 
-def dialog():
+def portals():
     desk = Atspi.get_desktop(0)
     for i in range(desk.get_child_count()):
         app = desk.get_child_at_index(i)
         if app and "portal" in (app.get_name() or ""):
-            return app
+            yield app
 
 
 def label(node):
@@ -39,38 +39,17 @@ def press(node):
 
 
 end = time.time() + 40
-while time.time() < end:
-    app = dialog()
-    found = list(nodes(app)) if app else []
-    share = next((n for _, n in found if label(n) == "Share" and "button" in n.get_role_name()), None)
-    if share:
-        break
+share = None
+while share is None and time.time() < end:
     time.sleep(0.5)
-else:
-    desk = Atspi.get_desktop(0)
-    for i in range(desk.get_child_count()):  # say what was there instead
-        app = desk.get_child_at_index(i)
-        if app and "portal" in (app.get_name() or ""):
-            for depth, n in nodes(app):
-                if n.get_role_name() not in ("panel", "filler"):
-                    print("   seen:", depth, n.get_role_name(), repr(n.get_name()))
+    found = [n for app in portals() for _, n in nodes(app)]
+    share = next((n for n in found if label(n) == "Share" and "button" in n.get_role_name()), None)
+if share is None:
     sys.exit("the dialog never appeared")
 time.sleep(1)
-for depth, n in found:
-    print("   dialog:", "  " * depth, n.get_role_name(), repr(n.get_name()))
-for _, n in found:
-    role = n.get_role_name()
-    if role in ("switch", "toggle button", "check box") and not n.get_state_set().contains(Atspi.StateType.CHECKED):
-        print("   turning on", role, repr(n.get_name()), press(n))
-for _, n in found:  # choose what to share
-    if label(n) == "Entire Screen":
-        print("   choosing the entire screen", press(n))
-for _, n in list(nodes(dialog())):  # monitors appear as selectable cells
-    if n.get_role_name() in ("list item", "table cell", "grid cell", "toggle button") and label(n) != "Allow Remote Interaction":
-        parent = n.get_parent()
-        selection = parent.get_selection_iface() if parent else None
-        print("   choosing", n.get_role_name(), repr(n.get_name()),
-              selection.select_child(n.get_index_in_parent()) if selection else press(n))
-        break
+for n in found:  # remote interaction, remember, and the monitor
+    if n.get_role_name() in ("check box", "toggle button", "switch") and not n.get_state_set().contains(Atspi.StateType.CHECKED):
+        print("   turning on", n.get_role_name(), repr(n.get_name()), press(n))
+        time.sleep(0.3)
 time.sleep(1)
 print("   share sensitive:", share.get_state_set().contains(Atspi.StateType.SENSITIVE), "pressed:", press(share))

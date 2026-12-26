@@ -29,6 +29,19 @@ const IFACE = `<node><interface name="org.computeruse.Windows">
 // The person's emergency stop. The server never presses these three modifiers together.
 const KEYS = {Stop: '<Control><Alt><Shift>Escape', Reset: '<Control><Alt><Shift>r'};
 
+// GNOME already uses both: we borrow them while enabled and give them back afterwards.
+const TAKEN = {
+    Stop: ['org.gnome.desktop.wm.keybindings', 'cycle-panels-backward'],
+    Reset: ['org.gnome.shell.keybindings', 'show-screen-recording-ui'],
+};
+
+function uses(name, keys) {
+    const spell = k => [...k.toLowerCase().replaceAll('<ctrl>', '<control>').replaceAll('<primary>', '<control>')
+        .matchAll(/<[a-z0-9]+>|[^<>]+/g)].map(m => m[0]).sort().join('');
+    const [schema, key] = TAKEN[name];
+    return new Gio.Settings({schema_id: schema}).get_strv(key).some(k => spell(k) === spell(keys));
+}
+
 // Numbers of the actions, shared with platform/linux/shim.c.
 const FOCUS = 0, MINIMISE = 1, RESTORE = 2, CLOSE = 3, MOVE = 4;
 
@@ -41,21 +54,19 @@ export default class ComputerUse extends Extension {
         this._dbus.export(Gio.DBus.session, '/org/computeruse/Windows');
 
         this._grabs = new Map();
+        this._borrowed = [];
         for (const [signal, keys] of Object.entries(KEYS)) {
+            if (uses(signal, keys)) {
+                Main.wm.setCustomKeybindingHandler(TAKEN[signal][1], Shell.ActionMode.ALL,
+                    () => this._dbus.emit_signal(signal, null));
+                this._borrowed.push(signal);
+                continue;
+            }
             const action = global.display.grab_accelerator(keys, Meta.KeyBindingFlags.NONE);
-            console.log(`computer-use: shortcut ${signal} ${keys} -> ${action}`);
             if (action === Meta.KeyBindingAction.NONE)
                 continue;
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);
             this._grabs.set(action, signal);
-        }
-        // GNOME uses the stop keys for "cycle panels backwards": borrow them while enabled.
-        const wm = new Gio.Settings({schema_id: 'org.gnome.desktop.wm.keybindings'});
-        this._borrowed = ![...this._grabs.values()].includes('Stop') &&
-            wm.get_strv('cycle-panels-backward').includes('<Shift><Control><Alt>Escape');
-        if (this._borrowed) {
-            Main.wm.setCustomKeybindingHandler('cycle-panels-backward', Shell.ActionMode.ALL,
-                () => this._dbus.emit_signal('Stop', null));
         }
 
         this._pressed = global.display.connect('accelerator-activated', (_display, action) => {
@@ -80,7 +91,7 @@ export default class ComputerUse extends Extension {
     }
 
     StopKeys() {
-        return this._grabs.size + (this._borrowed ? 1 : 0) === Object.keys(KEYS).length;
+        return this._grabs.size + this._borrowed.length === Object.keys(KEYS).length;
     }
 
     disable() {
@@ -90,11 +101,13 @@ export default class ComputerUse extends Extension {
         for (const action of this._grabs.keys())
             global.display.ungrab_accelerator(action);
         this._grabs.clear();
-        if (this._borrowed) {
-            Main.wm.setCustomKeybindingHandler('cycle-panels-backward',
+        if (this._borrowed.includes('Stop')) {
+            Main.wm.setCustomKeybindingHandler(TAKEN.Stop[1],
                 Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
                 Main.wm._startSwitcher.bind(Main.wm));
         }
+        if (this._borrowed.includes('Reset'))
+            Meta.keybindings_set_custom_handler(TAKEN.Reset[1], null);
         this._dbus?.unexport();
         this._dbus = null;
     }
