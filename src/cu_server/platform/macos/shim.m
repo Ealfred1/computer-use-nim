@@ -346,6 +346,99 @@ int cu_front_pid(void) {
   }
 }
 
+// ---- menu bar --------------------------------------------------------------
+static id cu_menu_attr(AXUIElementRef el, CFStringRef name) {
+  CFTypeRef value = NULL;
+  if (AXUIElementCopyAttributeValue(el, name, &value) != kAXErrorSuccess) return nil;
+  return CFBridgingRelease(value);
+}
+
+// The items under a menu bar item or a submenu item (they sit inside an AXMenu).
+static NSArray *cu_menu_items(AXUIElementRef el) {
+  NSArray *children = cu_menu_attr(el, kAXChildrenAttribute);
+  if (children.count == 1 && [cu_menu_attr((__bridge AXUIElementRef)children[0], kAXRoleAttribute) isEqual:(id)kAXMenuRole])
+    return cu_menu_attr((__bridge AXUIElementRef)children[0], kAXChildrenAttribute) ?: @[];
+  return @[];
+}
+
+static NSString *cu_menu_shortcut(AXUIElementRef el) {
+  NSString *key = cu_menu_attr(el, CFSTR("AXMenuItemCmdChar"));
+  if (!key.length) return @"";
+  int mods = [cu_menu_attr(el, CFSTR("AXMenuItemCmdModifiers")) intValue];
+  NSMutableString *s = [NSMutableString string];
+  if (!(mods & 8)) [s appendString:@"cmd+"];
+  if (mods & 4) [s appendString:@"ctrl+"];
+  if (mods & 2) [s appendString:@"option+"];
+  if (mods & 1) [s appendString:@"shift+"];
+  [s appendString:key.lowercaseString];
+  return s;
+}
+
+static void cu_menu_walk(NSArray *items, NSString *prefix, int depth, NSMutableArray *out) {
+  int count = 0;
+  for (id item in items) {
+    AXUIElementRef el = (__bridge AXUIElementRef)item;
+    NSString *title = cu_menu_attr(el, kAXTitleAttribute);
+    if (!title.length || [title isEqual:@"Services"]) continue;
+    if (++count > 40 || out.count >= 600) return;  // recent-file lists and the like
+    NSString *path = prefix.length ? [NSString stringWithFormat:@"%@ > %@", prefix, title] : title;
+    NSArray *below = cu_menu_items(el);
+    if (below.count && depth < 3) cu_menu_walk(below, path, depth + 1, out);
+    else {
+      NSString *keys = cu_menu_shortcut(el);
+      [out addObject:keys.length ? [NSString stringWithFormat:@"%@  (%@)", path, keys] : path];
+    }
+  }
+}
+
+static NSString *cu_menu_name(NSString *title) {
+  NSString *s = [title stringByReplacingOccurrencesOfString:@"\u2026" withString:@""];
+  s = [s stringByReplacingOccurrencesOfString:@"..." withString:@""];
+  return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
+}
+
+// path is titles joined by newlines. Empty: list every item. Otherwise: choose that item.
+char *cu_menu(int pid, const char *path) {
+  @autoreleasepool {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 1.5);
+    id bar = cu_menu_attr(app, kAXMenuBarAttribute);
+    CFRelease(app);
+    if (!bar) return cu_json(@{@"error": @"This app has no readable menu bar."});
+    NSArray *top = cu_menu_attr((__bridge AXUIElementRef)bar, kAXChildrenAttribute) ?: @[];
+    if (top.count > 1) top = [top subarrayWithRange:NSMakeRange(1, top.count - 1)];  // not the Apple menu
+    NSString *wanted = @(path);
+    if (!wanted.length) {
+      NSMutableArray *out = [NSMutableArray array];
+      cu_menu_walk(top, @"", 1, out);
+      return cu_json(@{@"items": out});
+    }
+    NSArray *level = top;
+    AXUIElementRef found = NULL;
+    for (NSString *part in [wanted componentsSeparatedByString:@"\n"]) {
+      found = NULL;
+      NSMutableArray *names = [NSMutableArray array];
+      for (id item in level) {
+        NSString *title = cu_menu_attr((__bridge AXUIElementRef)item, kAXTitleAttribute);
+        if (!title.length) continue;
+        [names addObject:title];
+        if ([cu_menu_name(title) isEqual:cu_menu_name(part)]) { found = (__bridge AXUIElementRef)item; break; }
+      }
+      if (!found) return cu_json(@{@"error": [NSString stringWithFormat:@"No menu item \"%@\".", part], @"available": names});
+      level = cu_menu_items(found);
+    }
+    if (level.count) {
+      NSMutableArray *out = [NSMutableArray array];
+      cu_menu_walk(level, wanted, 2, out);
+      return cu_json(@{@"error": @"That is a submenu. Choose one of these.", @"available": out});
+    }
+    if ([cu_menu_attr(found, kAXEnabledAttribute) isEqual:@NO]) return cu_json(@{@"error": @"That menu item is greyed out right now."});
+    AXError result = AXUIElementPerformAction(found, kAXPressAction);
+    if (result != kAXErrorSuccess) return cu_json(@{@"error": [NSString stringWithFormat:@"The app refused the menu item (%d).", result]});
+    return cu_json(@{@"chosen": @YES});
+  }
+}
+
 static AXUIElementRef cu_ax_window(pid_t pid, uint32_t wid) {
   AXUIElementRef app = AXUIElementCreateApplication(pid);
   AXUIElementSetMessagingTimeout(app, 1.5);

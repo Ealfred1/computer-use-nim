@@ -17,7 +17,7 @@ const
     "move_window", "launch_app", "wait_for_window", "window_control", "set_target_window",
     "clipboard_get", "clipboard_set", "get_status", "reset_failsafe", "get_hotkeys", "set_hotkeys",
     "uia_snapshot", "uia_click_ref", "uia_invoke", "uia_toggle", "uia_set_value",
-    "uia_select", "uia_expand", "uia_scroll", "uia_read_text", "uia_detect_modals", "uia_dismiss_modal",
+    "menu_list", "menu_select", "uia_select", "uia_expand", "uia_scroll", "uia_read_text", "uia_detect_modals", "uia_dismiss_modal",
     "cancel_pending_power_action", "request_system_action", "confirm_system_action"
   ])
   CreativeExtras = toHashSet([

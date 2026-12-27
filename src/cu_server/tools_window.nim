@@ -1,9 +1,11 @@
 ## Clipboard, window lifecycle, lock-target (same-PID modal aware), hotkeys, status, and failsafe reset tools.
 
-import std/[json, locks, options, tables]
+import std/[json, locks, options, strutils, tables]
 import nim_mcp/[types as mcptypes, server]
 import nim_wincap/[types as wctypes, encode_webp]
 import ./[audit, desktop, hotkeys, shake_detector, state, system_actions, safety_policy]
+when defined(macosx):
+  import ./platform/unix/shim
 
 proc winToJson(w: WindowSummary): JsonNode =
   %*{
@@ -21,7 +23,59 @@ proc ensureNotPrivate(st: AppState) {.gcsafe.} =
   if blocked.len > 0:
     raise newException(CatchableError, "Blocked by privacy rule while '" & blocked & "' is foreground.")
 
+proc frontMenu(path: string): JsonNode {.gcsafe.} =
+  when defined(macosx):
+    parseJson(takeString(cu_menu(cu_front_pid(), cstring(path))))
+  else:
+    %*{"error": "Menu tools work on macOS only for now."}
+
 proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
+  mcp.registerTool(
+    "menu_list",
+    "List the front app's menu bar commands as 'Format > Font > Bigger (cmd+=)' lines.",
+    %*{"type": "object", "properties": {}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      ensureNotPrivate(st)
+      let res = frontMenu("")
+      if res.hasKey("error"): return errorResult(res["error"].getStr())
+      var lines: seq[string] = @[]
+      for item in res["items"]: lines.add(item.getStr())
+      st.audit.record(ctx.clientLabel, "menu_list", "ok", 0, args)
+      okText(lines.join("\n")),
+    annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
+    requiredScopes = ["read"]
+  )
+
+  mcp.registerTool(
+    "menu_select",
+    "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
+    %*{
+      "type": "object",
+      "required": ["path"],
+      "properties": {"path": {"type": "array", "items": {"type": "string"}, "minItems": 1}}
+    },
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
+      ensureNotPrivate(st)
+      var parts: seq[string] = @[]
+      for part in args["path"]: parts.add(part.getStr())
+      if parts.len == 0: return errorResult("path is empty")
+      var res: JsonNode
+      {.gcsafe.}:
+        withLock st.desktopLock:
+          res = frontMenu(parts.join("\n"))
+      if res.hasKey("error"):
+        var message = res["error"].getStr()
+        if res.hasKey("available"):
+          var names: seq[string] = @[]
+          for name in res["available"]: names.add(name.getStr())
+          message.add(" Available: " & names.join(", "))
+        return errorResult(message)
+      st.audit.record(ctx.clientLabel, "menu_select", "ok", 0, args)
+      okText($(%*{"chosen": parts.join(" > ")})),
+    requiredScopes = ["input"]
+  )
+
   mcp.registerTool(
     "clipboard_get",
     "Read Unicode text currently on the clipboard.",

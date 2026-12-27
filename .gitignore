@@ -8,3 +8,4 @@ nimcache/
 build/
 dist/
 project_state.md
+.signing-identity

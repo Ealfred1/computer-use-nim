@@ -21,6 +21,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app/Contents/MacOS/computer_use_mcp"
-codesign --force --sign - "$app"
+# A fixed certificate keeps the permissions you granted across rebuilds; ad-hoc loses them.
+identity="${SIGN_IDENTITY:-$(cat .signing-identity 2>/dev/null)}"
+identity="${identity:-$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+codesign --force --sign "${identity:--}" "$app/Contents/MacOS/computer_use_mcp"
+codesign --force --sign "${identity:--}" "$app"
 echo "Built $app"
