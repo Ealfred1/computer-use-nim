@@ -137,7 +137,14 @@ proc encodeWithModeLocked(
       }
       return (false, McpContent(kind: mcText, text: ""), meta)
 
-    let plan = computeDeltaCrop(prev, currScaled, padPx = 32, maxAreaRatio = 0.35)
+    var plan = computeDeltaCrop(prev, currScaled, padPx = 32, maxAreaRatio = 0.35)
+    # A downscaled frame keeps the full-size origin rect, so the padded crop can run past
+    # its last row or column; reading there killed the whole server.
+    if plan.kind == dckDelta:
+      plan.crop.right = min(plan.crop.right, currScaled.origin.left + int32(currScaled.width))
+      plan.crop.bottom = min(plan.crop.bottom, currScaled.origin.top + int32(currScaled.height))
+      if plan.crop.right <= plan.crop.left or plan.crop.bottom <= plan.crop.top:
+        plan.kind = dckFull
     if plan.kind == dckUnchanged:
       let meta = %*{
         "unchanged": true,

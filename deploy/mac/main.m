@@ -10,6 +10,7 @@ static NSString *const URL = @"http://127.0.0.1:8765/mcp";
 @property NSStatusItem *item;
 @property NSTask *server;
 @property NSString *token;
+@property int restarts;
 @end
 
 @implementation App
@@ -35,7 +36,8 @@ static NSString *const URL = @"http://127.0.0.1:8765/mcp";
 }
 
 - (void)startServer {
-  [NSFileManager.defaultManager createFileAtPath:[self logPath] contents:nil attributes:@{NSFilePosixPermissions : @0600}];
+  if (self.restarts == 0)  // keep what a crashed server said
+    [NSFileManager.defaultManager createFileAtPath:[self logPath] contents:nil attributes:@{NSFilePosixPermissions : @0600}];
   NSTask *task = [NSTask new];
   task.executableURL = [NSBundle.mainBundle URLForAuxiliaryExecutable:@"computer_use_mcp"];
   task.arguments = @[ @"--transport", @"http", @"--host", @"127.0.0.1", @"--port", @"8765",
@@ -45,8 +47,18 @@ static NSString *const URL = @"http://127.0.0.1:8765/mcp";
   task.environment = env;
   task.currentDirectoryURL = [NSURL fileURLWithPath:NSHomeDirectory()];
   NSFileHandle *log = [NSFileHandle fileHandleForWritingAtPath:[self logPath]];
+  [log seekToEndOfFile];
   task.standardOutput = log;
   task.standardError = log;
+  // If the server dies on its own, start it again rather than leaving every client cut off.
+  __weak typeof(self) app = self;
+  task.terminationHandler = ^(NSTask *ended) {
+    if (ended.terminationReason == NSTaskTerminationReasonExit && ended.terminationStatus == 0) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      typeof(self) alive = app;
+      if (alive && alive.server == ended && alive.restarts++ < 5) [alive startServer];
+    });
+  };
   NSError *error = nil;
   if (![task launchAndReturnError:&error]) NSLog(@"server did not start: %@", error);
   self.server = task;
@@ -113,6 +125,7 @@ static NSString *const URL = @"http://127.0.0.1:8765/mcp";
 
 - (void)stopServer {
   if (self.server.isRunning) {
+    self.server.terminationHandler = nil;  // stopped on purpose
     [self.server terminate];
     [self.server waitUntilExit];
   }
