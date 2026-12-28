@@ -414,26 +414,26 @@ char *cu_menu(int pid, const char *path) {
       return cu_json(@{@"items": out});
     }
     NSArray *level = top;
-    AXUIElementRef found = NULL;
+    id found = nil;  // held here: moving down a level releases the list it came from
     for (NSString *part in [wanted componentsSeparatedByString:@"\n"]) {
-      found = NULL;
+      found = nil;
       NSMutableArray *names = [NSMutableArray array];
       for (id item in level) {
         NSString *title = cu_menu_attr((__bridge AXUIElementRef)item, kAXTitleAttribute);
         if (!title.length) continue;
         [names addObject:title];
-        if ([cu_menu_name(title) isEqual:cu_menu_name(part)]) { found = (__bridge AXUIElementRef)item; break; }
+        if ([cu_menu_name(title) isEqual:cu_menu_name(part)]) { found = item; break; }
       }
       if (!found) return cu_json(@{@"error": [NSString stringWithFormat:@"No menu item \"%@\".", part], @"available": names});
-      level = cu_menu_items(found);
+      level = cu_menu_items((__bridge AXUIElementRef)found);
     }
     if (level.count) {
       NSMutableArray *out = [NSMutableArray array];
       cu_menu_walk(level, wanted, 2, out);
       return cu_json(@{@"error": @"That is a submenu. Choose one of these.", @"available": out});
     }
-    if ([cu_menu_attr(found, kAXEnabledAttribute) isEqual:@NO]) return cu_json(@{@"error": @"That menu item is greyed out right now."});
-    AXError result = AXUIElementPerformAction(found, kAXPressAction);
+    if ([cu_menu_attr((__bridge AXUIElementRef)found, kAXEnabledAttribute) isEqual:@NO]) return cu_json(@{@"error": @"That menu item is greyed out right now."});
+    AXError result = AXUIElementPerformAction((__bridge AXUIElementRef)found, kAXPressAction);
     if (result != kAXErrorSuccess) return cu_json(@{@"error": [NSString stringWithFormat:@"The app refused the menu item (%d).", result]});
     return cu_json(@{@"chosen": @YES});
   }
