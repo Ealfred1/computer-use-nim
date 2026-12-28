@@ -47,6 +47,20 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   )
 
   mcp.registerTool(
+    "menubar_items",
+    "The status icons in the menu bar (Control Center, Wi-Fi, battery and apps' own) with their exact rectangles.",
+    %*{"type": "object", "properties": {}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      ensureNotPrivate(st)
+      when defined(macosx):
+        okText($parseJson(takeString(cu_menubar_extras())))
+      else:
+        errorResult("Menu bar items are listed on macOS only for now."),
+    annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
+    requiredScopes = ["read"]
+  )
+
+  mcp.registerTool(
     "menu_select",
     "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
     %*{

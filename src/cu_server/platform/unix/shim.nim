@@ -48,6 +48,7 @@ proc cu_front_pid*(): cint
 when defined(macosx):
   proc cu_main_window*(pid: cint): uint32
   proc cu_menu*(pid: cint, path: cstring): cstring
+  proc cu_menubar_extras*(): cstring
 proc cu_window_action*(pid: cint, wid: uint32, action: cint, x, y, w, h: cdouble): cint
 proc cu_visible_frame*(x, y: cdouble, ox, oy, ow, oh: ptr cdouble)
 proc cu_launch*(target, args, cwd: cstring): cint

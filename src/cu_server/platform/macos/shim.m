@@ -767,6 +767,33 @@ static BOOL cu_has_web_page(NSArray *nodes) {
   return NO;
 }
 
+// The icons at the right of the menu bar, with where each one is. They belong to many apps, so no
+// window snapshot shows them. Returns JSON {"items":[{"app","name","x","y","w","h"}]}.
+char *cu_menubar_extras(void) {
+  @autoreleasepool {
+    cu_app_init();
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSRunningApplication *run in NSWorkspace.sharedWorkspace.runningApplications) {
+      AXUIElementRef app = AXUIElementCreateApplication(run.processIdentifier);
+      AXUIElementSetMessagingTimeout(app, 0.1);
+      id bar = cu_attr(app, CFSTR("AXExtrasMenuBar"));
+      CFRelease(app);
+      if (!bar) continue;
+      id kids = cu_attr((__bridge AXUIElementRef)bar, kAXChildrenAttribute);
+      if (![kids isKindOfClass:NSArray.class]) continue;
+      for (id kid in kids) {
+        NSDictionary *n = cu_node((__bridge AXUIElementRef)kid, 0, NULL);
+        // Hidden ones are parked off the bar.
+        if (!n || [n[@"w"] doubleValue] <= 0 || [n[@"y"] doubleValue] > 60) continue;
+        NSString *name = [n[@"name"] length] ? n[@"name"] : (run.localizedName ?: @"");
+        [items addObject:@{@"app": run.localizedName ?: @"", @"name": name,
+                           @"x": n[@"x"], @"y": n[@"y"], @"w": n[@"w"], @"h": n[@"h"]}];
+      }
+    }
+    return cu_json(@{@"items": items});
+  }
+}
+
 // Returns JSON {"snap":n,"title":..,"truncated":bool,"nodes":[...]} or NULL.
 char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
   @autoreleasepool {
