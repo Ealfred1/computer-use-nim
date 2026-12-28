@@ -145,8 +145,17 @@ else:
     MoreNamed: array[1, tuple[name: string, mac: uint16, vk: int32]] = [
       ("ralt", 0xFE03'u16, 0xA5'i32)]
 
-proc keyCodeFor*(name: string): int32 =
+# Punctuation by name, as the Windows server accepts it ("cmd+shift+period").
+const Spelled = {"period": "." , "dot": ".", "comma": ",", "minus": "-", "hyphen": "-", "equal": "=",
+                 "equals": "=", "plus": "=", "slash": "/", "backslash": "\\", "semicolon": ";",
+                 "quote": "'", "apostrophe": "'", "backtick": "`", "grave": "`",
+                 "bracketleft": "[", "bracketright": "]"}
+
+proc keyCodeFor*(given: string): int32 =
   ## Mac key code for a lower-case key name, or -1.
+  var name = given
+  for (word, ch) in Spelled:
+    if given == word: name = ch
   for e in NamedCodes:
     if e.name == name: return int32(e.mac)
   for e in MoreNamed:
