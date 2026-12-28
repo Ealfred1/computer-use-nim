@@ -673,12 +673,13 @@ static NSString *cu_str(id v) {
   return @"";
 }
 
-static NSDictionary *cu_node(AXUIElementRef el, int depth) {
+// Fetches the children in the same round trip as the attributes when asked, so a walk asks each element once.
+static NSDictionary *cu_node(AXUIElementRef el, int depth, NSArray **kids) {
   NSArray *names = @[(id)kAXRoleAttribute, (id)kAXSubroleAttribute, (id)kAXTitleAttribute,
       (id)kAXDescriptionAttribute, (id)kAXValueAttribute, (id)kAXEnabledAttribute,
       (id)kAXFocusedAttribute, (id)kAXPositionAttribute, (id)kAXSizeAttribute,
       (id)kAXIdentifierAttribute, (id)kAXHelpAttribute, (id)kAXSelectedAttribute,
-      (id)kAXExpandedAttribute];
+      (id)kAXExpandedAttribute, (id)kAXChildrenAttribute];
   CFArrayRef raw = NULL;
   AXUIElementCopyMultipleAttributeValues(el, (__bridge CFArrayRef)names, 0, &raw);
   if (!raw) return nil;
@@ -690,6 +691,7 @@ static NSDictionary *cu_node(AXUIElementRef el, int depth) {
         AXValueGetType((__bridge AXValueRef)o) == kAXValueAXErrorType) return nil;
     return o;
   };
+  if (kids && [get(13) isKindOfClass:NSArray.class]) *kids = get(13);
   CGPoint p = CGPointZero;
   CGSize s = CGSizeZero;
   if (get(7)) AXValueGetValue((__bridge AXValueRef)get(7), kAXValueCGPointType, &p);
@@ -712,14 +714,13 @@ static void cu_walk(AXUIElementRef el, int depth, int maxDepth, int maxVisit, in
                     NSMutableArray *nodes, NSMutableArray *refs) {
   if (*visited >= maxVisit || depth > maxDepth) return;
   (*visited)++;
-  NSDictionary *n = cu_node(el, depth);
+  NSArray *kids = nil;
+  NSDictionary *n = cu_node(el, depth, &kids);
   if (n) {
     [nodes addObject:n];
     [refs addObject:(__bridge id)el];
   }
-  id kids = cu_attr(el, kAXChildrenAttribute);
-  if ([kids isKindOfClass:NSArray.class])
-    for (id k in kids) cu_walk((__bridge AXUIElementRef)k, depth + 1, maxDepth, maxVisit, visited, nodes, refs);
+  for (id k in kids) cu_walk((__bridge AXUIElementRef)k, depth + 1, maxDepth, maxVisit, visited, nodes, refs);
 }
 
 // A row or button often carries no name of its own, only text inside it (every entry in
@@ -820,7 +821,7 @@ static AXUIElementRef cu_ref(int64_t snap, int index) {
 char *cu_ax_info(int64_t snap, int index) {
   @autoreleasepool {
     AXUIElementRef el = cu_ref(snap, index);
-    NSDictionary *n = el ? cu_node(el, 0) : nil;
+    NSDictionary *n = el ? cu_node(el, 0, NULL) : nil;
     if (!n || ![n[@"role"] length]) return cu_json(@{@"gone": @YES});
     return cu_json(n);
   }
