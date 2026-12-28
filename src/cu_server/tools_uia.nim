@@ -141,6 +141,28 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
   )
 
   mcp.registerTool(
+    "uia_rect",
+    "Where a cached ref is on screen, in desktop coordinates. Nothing is clicked.",
+    %*{
+      "type": "object",
+      "required": ["ref"],
+      "properties": {"ref": {"type": "integer"}, "snapshot_id": {"type": "integer"}}
+    },
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      ensureNotPrivateUia(st)
+      let refId = args["ref"].getInt()
+      let sid = if args.hasKey("snapshot_id") and args["snapshot_id"].kind == JInt: uint64(args["snapshot_id"].getBiggestInt()) else: 0'u64
+      var node: SnapshotNode
+      {.gcsafe.}:
+        withLock st.uiaLock:
+          node = st.snapshotStore.resolveRefNode(refId, sid)
+      let r = node.rect
+      okText($(%*{"left": r.left, "top": r.top, "right": r.right, "bottom": r.bottom})),
+    annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
+    requiredScopes = ["read"]
+  )
+
+  mcp.registerTool(
     "uia_invoke",
     "Invoke a UIA element by ref id (buttons, menu items, links).",
     %*{
