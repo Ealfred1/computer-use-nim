@@ -722,6 +722,28 @@ static void cu_walk(AXUIElementRef el, int depth, int maxDepth, int maxVisit, in
     for (id k in kids) cu_walk((__bridge AXUIElementRef)k, depth + 1, maxDepth, maxVisit, visited, nodes, refs);
 }
 
+// A row or button often carries no name of its own, only text inside it (every entry in
+// System Settings' sidebar). Without this they all reach the model as blank rows.
+static void cu_name_from_text(NSMutableArray *nodes) {
+  NSSet *blank = [NSSet setWithArray:@[ @"AXRow", @"AXCell", @"AXButton", @"AXLink", @"AXMenuButton" ]];
+  for (NSUInteger i = 0; i < nodes.count; i++) {
+    NSDictionary *n = nodes[i];
+    if (![blank containsObject:n[@"role"]] || [n[@"name"] length] || [n[@"value"] length]) continue;
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSUInteger j = i + 1; j < nodes.count && words.count < 4; j++) {
+      NSDictionary *inner = nodes[j];
+      if ([inner[@"depth"] intValue] <= [n[@"depth"] intValue]) break;
+      if (![inner[@"role"] isEqual:@"AXStaticText"]) continue;
+      NSString *text = [inner[@"value"] length] ? inner[@"value"] : inner[@"name"];
+      if (text.length && ![words containsObject:text]) [words addObject:text];
+    }
+    if (!words.count) continue;
+    NSMutableDictionary *named = [n mutableCopy];
+    named[@"name"] = [words componentsJoinedByString:@" "];
+    nodes[i] = named;
+  }
+}
+
 static BOOL cu_is_chromium_browser(pid_t pid) {
   NSString *b = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier ?: @"";
   for (NSString *prefix in @[ @"com.google.Chrome", @"org.chromium.", @"com.brave.Browser", @"com.microsoft.edgemac",
@@ -776,6 +798,7 @@ char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
       visited = 0;
       cu_walk(win, 0, maxDepth, maxVisit, &visited, nodes, refs);
     }
+    cu_name_from_text(nodes);
     NSString *title = cu_str(cu_attr(win, kAXTitleAttribute));
     CFRelease(win);
     if (!gSnaps) gSnaps = [NSMutableDictionary dictionary];
