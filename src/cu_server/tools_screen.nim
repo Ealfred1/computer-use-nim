@@ -753,7 +753,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
           ensureLockedForegroundLocked(st)
           dr = dragBetweenDetailed(x1, y1, x2, y2, args.getStrOr("button", "left"),
                                    steps = args.getIntOr("steps", 0), durationMs = args.getIntOr("duration_ms", 300),
-                                   holdMs = args.getIntOr("hold_ms", 60), modifiers = args.getStrArrOr("modifiers"),
+                                   holdMs = args.getIntOr("hold_ms", 60), releaseDelayMs = args.getIntOr("release_delay_ms", 40), modifiers = args.getStrArrOr("modifiers"),
                                    takeoverThresholdPx = max(0, args.getIntOr("takeover_threshold_px", 45)), cancelCheck = cancelFn)
           result = maybeSettleAndCaptureLocked(st, args, some(wctypes.Point(x: x2, y: y2)), defaultReturnShot = true)
           if result.content.len > 0 and result.content[0].kind == mcText:

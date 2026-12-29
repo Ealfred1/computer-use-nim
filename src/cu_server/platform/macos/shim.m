@@ -105,6 +105,39 @@ static void cu_alert_rects(NSMutableArray *out) {
   }
 }
 
+static id cu_attr(AXUIElementRef el, CFStringRef name);
+static NSString *cu_str(id v);
+extern Boolean IsSecureEventInputEnabled(void);
+
+static void cu_find_secure(AXUIElementRef el, int depth, int *visited, NSMutableArray *out) {
+  if (depth > 30 || ++*visited > 1500) return;
+  if ([cu_str(cu_attr(el, kAXSubroleAttribute)) isEqualToString:@"AXSecureTextField"]) {
+    id p = cu_attr(el, kAXPositionAttribute), z = cu_attr(el, kAXSizeAttribute);
+    CGPoint at; CGSize size;
+    if (p && z && AXValueGetValue((__bridge AXValueRef)p, kAXValueCGPointType, &at) &&
+        AXValueGetValue((__bridge AXValueRef)z, kAXValueCGSizeType, &size))
+      [out addObject:[NSValue valueWithRect:NSMakeRect(at.x, at.y, size.width, size.height)]];
+    return;
+  }
+  id kids = cu_attr(el, kAXChildrenAttribute);
+  if ([kids isKindOfClass:NSArray.class])
+    for (id k in kids) cu_find_secure((__bridge AXUIElementRef)k, depth + 1, visited, out);
+}
+
+// Password boxes are blacked out. macOS turns secure input on while one has the keyboard, so the
+// window is only searched then and an ordinary capture costs nothing extra.
+static void cu_secure_rects(NSMutableArray *out) {
+  if (!IsSecureEventInputEnabled()) return;
+  AXUIElementRef system = AXUIElementCreateSystemWide();
+  AXUIElementSetMessagingTimeout(system, 0.3);
+  id focused = cu_attr(system, kAXFocusedUIElementAttribute);
+  CFRelease(system);
+  if (!focused) return;
+  id window = cu_attr((__bridge AXUIElementRef)focused, kAXWindowAttribute);
+  int visited = 0;
+  cu_find_secure((__bridge AXUIElementRef)(window ?: focused), 0, &visited, out);
+}
+
 // Black out those places in the captured picture. The exclusion list below can be a moment
 // old and miss an alert that has just appeared, which would hand the agent its own approval code.
 static void cu_blank(uint8_t *out, int wPx, int hPx, CGRect shot, NSArray *rects) {
@@ -135,7 +168,8 @@ int cu_capture(uint32_t displayId, double x, double y, double w, double h,
       // Keep the approval popup (drawn by the system notification agent) out of captures.
       NSMutableArray *hidden = [NSMutableArray array];
       for (SCRunningApplication *a in content.applications)
-        if ([a.bundleIdentifier isEqualToString:@"com.apple.UserNotificationCenter"]) [hidden addObject:a];
+        if ([a.bundleIdentifier isEqualToString:@"com.apple.UserNotificationCenter"] ||
+            [a.bundleIdentifier isEqualToString:@"io.github.ealfred1.jarvis"]) [hidden addObject:a];
       SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
                                                    excludingApplications:hidden exceptingWindows:@[]];
       SCStreamConfiguration *cfg = [SCStreamConfiguration new];
@@ -173,6 +207,7 @@ int cu_capture(uint32_t displayId, double x, double y, double w, double h,
         CGContextRelease(ctx);
         rc = 0;
         cu_alert_rects(alerts);
+        cu_secure_rects(alerts);
         CGPoint origin = CGDisplayBounds(displayId).origin;
         cu_blank(out, wPx, hPx, CGRectMake(origin.x + x, origin.y + y, w, h), alerts);
       }
@@ -245,6 +280,12 @@ void cu_mouse(int action, int button, double x, double y, int clickCount, uint64
   CGEventRef e = CGEventCreateMouseEvent(cu_source(), types[button][action], CGPointMake(x, y), b);
   if (!e) return;
   if (clickCount > 0) CGEventSetIntegerValueField(e, kCGMouseEventClickState, clickCount);
+  static CGPoint last;
+  if (action == 3) {
+    CGEventSetIntegerValueField(e, kCGMouseEventDeltaX, llround(x - last.x));
+    CGEventSetIntegerValueField(e, kCGMouseEventDeltaY, llround(y - last.y));
+  }
+  last = CGPointMake(x, y);
   cu_post(e, flags);
 }
 
@@ -901,6 +942,21 @@ void cu_media_key(int key) {
                                        context:nil subtype:8 data1:(key << 16) | (state << 8) data2:-1];
       CGEventPost(kCGHIDEventTap, e.CGEvent);
     }
+  }
+}
+
+// Returns JSON {"text":...} with what is highlighted in the focused control.
+char *cu_selected_text(void) {
+  @autoreleasepool {
+    cu_app_init();
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    AXUIElementSetMessagingTimeout(system, 1.0);
+    id focused = cu_attr(system, kAXFocusedUIElementAttribute);
+    CFRelease(system);
+    NSString *text = @"";
+    if (focused && ![cu_str(cu_attr((__bridge AXUIElementRef)focused, kAXSubroleAttribute)) isEqualToString:@"AXSecureTextField"])
+      text = cu_str(cu_attr((__bridge AXUIElementRef)focused, kAXSelectedTextAttribute)) ?: @"";
+    return cu_json(@{@"text": text});
   }
 }
 

@@ -3,7 +3,7 @@
 import std/os
 
 when defined(macosx):
-  {.passL: "-framework AppKit -framework ApplicationServices -framework ImageIO -framework ScreenCaptureKit -framework IOKit -framework CoreFoundation -framework CoreAudio".}
+  {.passL: "-framework AppKit -framework ApplicationServices -framework ImageIO -framework ScreenCaptureKit -framework IOKit -framework CoreFoundation -framework CoreAudio -framework Carbon".}
   {.compile(currentSourcePath().parentDir.parentDir / "macos" / "shim.m", "-fobjc-arc -mmacosx-version-min=14.0").}
 else:
   const
@@ -49,6 +49,7 @@ when defined(macosx):
   proc cu_main_window*(pid: cint): uint32
   proc cu_menu*(pid: cint, path: cstring): cstring
   proc cu_menubar_extras*(): cstring
+  proc cu_selected_text*(): cstring
   proc cu_sound_playing*(ignorePid: cint): cint
   proc cu_media_key*(key: cint)
   proc cu_sliders*(pid: cint): cstring

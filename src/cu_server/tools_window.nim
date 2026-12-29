@@ -125,6 +125,21 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   )
 
   mcp.registerTool(
+    "selected_text",
+    "The text highlighted in the focused control.",
+    %*{"type": "object", "properties": {}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      ensureNotPrivate(st)
+      when defined(macosx):
+        st.audit.record(ctx.clientLabel, "selected_text", "ok", 0, args)
+        okText(takeString(cu_selected_text()))
+      else:
+        errorResult("Selected text is read on macOS only for now."),
+    annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
+    requiredScopes = ["read"]
+  )
+
+  mcp.registerTool(
     "menu_select",
     "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
     %*{
