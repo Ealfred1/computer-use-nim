@@ -794,6 +794,78 @@ char *cu_menubar_extras(void) {
   }
 }
 
+// Sliders of the front app and of Control Center, whose panel no window snapshot shows.
+static NSMutableArray *gSliders;
+
+static double cu_fraction(AXUIElementRef el) {
+  id v = cu_attr(el, kAXValueAttribute), lo = cu_attr(el, kAXMinValueAttribute), hi = cu_attr(el, kAXMaxValueAttribute);
+  if (![v isKindOfClass:NSNumber.class]) return -1;
+  double min = lo ? [lo doubleValue] : 0, max = hi ? [hi doubleValue] : 1;
+  return max > min ? ([v doubleValue] - min) / (max - min) : -1;
+}
+
+static void cu_find_sliders(AXUIElementRef el, NSString *above, int depth, int *visited, NSMutableArray *out) {
+  if (depth > 25 || ++*visited > 2000) return;
+  NSArray *kids = nil;
+  NSDictionary *n = cu_node(el, depth, &kids);
+  if (!n) return;
+  NSString *name = n[@"name"];
+  if ([n[@"role"] isEqual:@"AXSlider"]) {
+    double f = cu_fraction(el);
+    if (f >= 0 && [n[@"w"] doubleValue] > 0) {
+      // An unnamed slider is known by the box around it.
+      NSString *label = name.length ? (above.length ? [NSString stringWithFormat:@"%@ %@", above, name] : name) : above;
+      [out addObject:@{@"index": @(gSliders.count), @"name": label ?: @"", @"value": @(f),
+                       @"x": n[@"x"], @"y": n[@"y"], @"w": n[@"w"], @"h": n[@"h"]}];
+      [gSliders addObject:(__bridge id)el];
+    }
+  }
+  NSString *next = name.length ? name : above;
+  for (id k in kids) {
+    // A heading beside a slider names it.
+    id role = cu_attr((__bridge AXUIElementRef)k, kAXRoleAttribute);
+    if ([role isEqual:@"AXStaticText"]) {
+      NSString *text = cu_str(cu_attr((__bridge AXUIElementRef)k, kAXValueAttribute));
+      if (text.length) next = text;
+    }
+    cu_find_sliders((__bridge AXUIElementRef)k, next, depth + 1, visited, out);
+  }
+}
+
+char *cu_sliders(int pid) {
+  @autoreleasepool {
+    cu_app_init();
+    gSliders = [NSMutableArray array];
+    NSMutableArray *out = [NSMutableArray array];
+    NSMutableArray *pids = [NSMutableArray arrayWithObject:@(pid)];
+    for (NSRunningApplication *run in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"])
+      [pids addObject:@(run.processIdentifier)];
+    for (NSNumber *p in pids) {
+      AXUIElementRef app = AXUIElementCreateApplication(p.intValue);
+      AXUIElementSetMessagingTimeout(app, 1.0);
+      id windows = cu_attr(app, kAXWindowsAttribute);
+      CFRelease(app);
+      if (![windows isKindOfClass:NSArray.class]) continue;
+      int visited = 0;
+      for (id w in windows) cu_find_sliders((__bridge AXUIElementRef)w, @"", 0, &visited, out);
+    }
+    return cu_json(@{@"sliders": out});
+  }
+}
+
+// Sets a slider found by cu_sliders and returns where it ended up, 0..1, or -1.
+double cu_slider_set(int index, double fraction) {
+  @autoreleasepool {
+    if (index < 0 || index >= (int)gSliders.count) return -1;
+    AXUIElementRef el = (__bridge AXUIElementRef)gSliders[index];
+    id lo = cu_attr(el, kAXMinValueAttribute), hi = cu_attr(el, kAXMaxValueAttribute);
+    double min = lo ? [lo doubleValue] : 0, max = hi ? [hi doubleValue] : 1;
+    AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFTypeRef)@(min + fraction * (max - min)));
+    usleep(120000);
+    return cu_fraction(el);
+  }
+}
+
 // Returns JSON {"snap":n,"title":..,"truncated":bool,"nodes":[...]} or NULL.
 char *cu_ax_snapshot(int pid, uint32_t wid, int maxDepth, int maxVisit) {
   @autoreleasepool {

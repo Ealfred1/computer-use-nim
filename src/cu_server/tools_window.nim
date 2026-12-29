@@ -61,6 +61,44 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   )
 
   mcp.registerTool(
+    "sliders",
+    "Sliders in the front app and in an open Control Center, with their value (0 to 1) and rectangle.",
+    %*{"type": "object", "properties": {}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      ensureNotPrivate(st)
+      when defined(macosx):
+        var text = ""
+        {.gcsafe.}:
+          withLock st.desktopLock:
+            text = takeString(cu_sliders(cu_front_pid()))
+        okText(text)
+      else:
+        errorResult("Sliders are listed on macOS only for now."),
+    annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
+    requiredScopes = ["read"]
+  )
+
+  mcp.registerTool(
+    "slider_set",
+    "Set a slider listed by sliders to a value from 0 to 1. Returns where it ended up.",
+    %*{"type": "object", "required": ["index", "value"],
+       "properties": {"index": {"type": "integer"}, "value": {"type": "number"}}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
+      ensureNotPrivate(st)
+      when defined(macosx):
+        var now = -1.0
+        {.gcsafe.}:
+          withLock st.desktopLock:
+            now = cu_slider_set(cint(args["index"].getInt()), cdouble(args["value"].getFloat()))
+        st.audit.record(ctx.clientLabel, "slider_set", "ok", 0, args)
+        okText($(%*{"value": now}))
+      else:
+        errorResult("Sliders are set on macOS only for now."),
+    requiredScopes = ["input"]
+  )
+
+  mcp.registerTool(
     "menu_select",
     "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
     %*{
