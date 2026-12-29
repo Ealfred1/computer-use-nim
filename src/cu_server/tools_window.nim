@@ -99,6 +99,32 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   )
 
   mcp.registerTool(
+    "media",
+    "Play, pause, skip or go back in whatever is playing music or video, in the background: no app is opened or focused.",
+    %*{"type": "object", "required": ["action"],
+       "properties": {"action": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous"]},
+                      "ignore_pid": {"type": "integer", "description": "A process whose own sound does not count."}}},
+    proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
+      st.failsafe.checkAndGuard()
+      when defined(macosx):
+        let action = args["action"].getStr()
+        let playing = cu_sound_playing(cint(args.getOrDefault("ignore_pid").getInt(0)))
+        # The key toggles, so it is only pressed when that does what was asked.
+        let send = not ((action == "play" and playing == 1) or (action == "pause" and playing == 0))
+        if send:
+          {.gcsafe.}:
+            cu_media_key(case action
+                         of "next": 17.cint
+                         of "previous": 18.cint
+                         else: 16.cint)
+        st.audit.record(ctx.clientLabel, "media", "ok", 0, args)
+        okText($(%*{"was_playing": playing, "sent": send}))
+      else:
+        errorResult("Media keys are macOS only for now."),
+    requiredScopes = ["input"]
+  )
+
+  mcp.registerTool(
     "menu_select",
     "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
     %*{

@@ -5,6 +5,7 @@
 #import <ImageIO/ImageIO.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
+#import <CoreAudio/CoreAudio.h>
 
 #define CU_TAG 0x43554E494DLL  // marks events this server injects
 
@@ -863,6 +864,43 @@ double cu_slider_set(int index, double fraction) {
     AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFTypeRef)@(min + fraction * (max - min)));
     usleep(120000);
     return cu_fraction(el);
+  }
+}
+
+// Whether an app is making sound, leaving out our own processes and the caller's. 1 yes, 0 no, -1 unknown.
+int cu_sound_playing(int ignorePid) {
+  if (@available(macOS 14.4, *)) {
+    AudioObjectPropertyAddress list = {kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &list, 0, NULL, &size) != noErr) return -1;
+    AudioObjectID ids[size / sizeof(AudioObjectID) + 1];
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &list, 0, NULL, &size, ids) != noErr) return -1;
+    for (UInt32 i = 0; i < size / sizeof(AudioObjectID); i++) {
+      pid_t pid = 0;
+      UInt32 running = 0, one = sizeof(pid), two = sizeof(running);
+      AudioObjectPropertyAddress who = {kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+      AudioObjectPropertyAddress out = {kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+      AudioObjectGetPropertyData(ids[i], &who, 0, NULL, &one, &pid);
+      AudioObjectGetPropertyData(ids[i], &out, 0, NULL, &two, &running);
+      if (running && pid != ignorePid && pid != getpid()) return 1;
+    }
+    return 0;
+  }
+  return -1;
+}
+
+// Presses a media key (16 play/pause, 17 next, 18 previous). The system hands it to whatever is playing
+// media, without bringing that app forward or touching the mouse.
+void cu_media_key(int key) {
+  @autoreleasepool {
+    cu_app_init();
+    for (int down = 1; down >= 0; down--) {
+      NSInteger state = down ? 0xA : 0xB;
+      NSEvent *e = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint
+                                 modifierFlags:(NSEventModifierFlags)(state << 8) timestamp:0 windowNumber:0
+                                       context:nil subtype:8 data1:(key << 16) | (state << 8) data2:-1];
+      CGEventPost(kCGHIDEventTap, e.CGEvent);
+    }
   }
 }
 
