@@ -90,7 +90,7 @@ def find_line(tree, *needles):
 clear()
 s = Server()
 tools = s.rpc("tools/list", {})["result"]["tools"]
-check("lists all 85 tools", len(tools) == 85, len(tools))
+check("lists all 93 tools", len(tools) == 93, len(tools))
 
 print("screen")
 ok, st, _ = s.call("get_screen_state", include_monitors=True)

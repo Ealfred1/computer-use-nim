@@ -22,6 +22,8 @@ proc problem(schema, value: JsonNode, name: string): string =
   if not fits: return "'" & name & "' must be " & (if wanted in ["object", "array", "integer"]: "an " else: "a ") & wanted & "."
   case value.kind
   of JInt, JFloat:
+    # Window ids are 64-bit (GNOME's pass 2^31) and are never narrowed.
+    if name == "hwnd": return ""
     let n = value.getFloat()
     if not (n >= -Limit - 1 and n <= Limit): return "'" & name & "' is out of range."
   of JArray:

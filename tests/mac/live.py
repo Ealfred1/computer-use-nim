@@ -115,7 +115,7 @@ def find_line(tree, *needles):
 clear()
 s = Server()
 tools = s.rpc("tools/list", {})["result"]["tools"]
-check("lists all 85 tools", len(tools) == 85, len(tools))
+check("lists all 95 tools", len(tools) == 95, len(tools))
 
 print("opening the test window")
 ok, data, _ = s.call("launch_app", target=APP, args=f'"{APP_LOG}"')
