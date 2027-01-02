@@ -4,7 +4,7 @@
 
 import std/[json, options, times]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, desktop, state, system_actions]
+import ./[arg_check, audit, desktop, state, system_actions]
 
 proc annDestructive(title: string): Option[McpToolAnnotations] =
   some(McpToolAnnotations(title: some(title), readOnlyHint: some(false), destructiveHint: some(true)))
@@ -25,7 +25,7 @@ proc runWithProgressAndSchedule(ctx: McpRequestContext, st: AppState, pm: PowerM
   }))
 
 proc registerDirectPowerTool(mcp: McpServer, st: AppState, pm: PowerManager, actName: string) =
-  mcp.registerTool(
+  mcp.addTool(
     actName,
     "Execute system action '" & actName & "' after streaming progress and a short cancellable grace delay.",
     %*{
@@ -44,7 +44,7 @@ proc registerDirectPowerTool(mcp: McpServer, st: AppState, pm: PowerManager, act
 
 proc registerSystemTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
   # Always expose cancel_pending_power_action (strictly safe).
-  mcp.registerTool(
+  mcp.addTool(
     "cancel_pending_power_action",
     "Cancel any pending delayed system power action and clear outstanding approval challenges.",
     %*{"type": "object", "properties": {}},
@@ -61,7 +61,7 @@ proc registerSystemTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
       registerDirectPowerTool(mcp, st, pm, action)
   else:
     # Approval-gated discovery tools when --allow-system-actions is NOT enabled at startup.
-    mcp.registerTool(
+    mcp.addTool(
       "request_system_action",
       "Request explicit human approval to run a system action (lock_workstation, sleep_pc, hibernate_pc, reboot_pc, shutdown_pc). Prints a single-use 6-digit code to the host stderr/screen (never returned to the agent).",
       %*{
@@ -91,7 +91,7 @@ proc registerSystemTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
       requiredScopes = ["input"]
     )
 
-    mcp.registerTool(
+    mcp.addTool(
       "confirm_system_action",
       "Submit the human-supplied single-use 6-digit code for a pending request_system_action challenge.",
       %*{

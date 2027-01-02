@@ -5,7 +5,7 @@
 import std/[base64, json, locks, math, monotimes, options, os, strutils, times]
 import nim_wincap/[types as wctypes, diff, resize]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, contours, desktop, path_engine, state, vision_fast]
+import ./[arg_check, audit, contours, desktop, path_engine, state, vision_fast]
 
 proc getIntOr(args: JsonNode, key: string, defaultVal: int): int {.gcsafe.} =
   if args != nil and args.hasKey(key):
@@ -294,7 +294,7 @@ proc ensureLockedForegroundLocked(st: AppState) {.gcsafe.} =
       raise newException(CatchableError, "Failed to focus locked target window: " & st.lockedTarget.get().title)
 
 proc registerScreenTools*(mcp: McpServer, st: AppState) =
-  mcp.registerTool(
+  mcp.addTool(
     "screenshot",
     "Capture a monitor, locked window, or 1:1 physical region crop. Supports mode='full'|'delta'|'auto' (auto/delta skip unchanged frames and crop localized changes for 5-15x fewer bytes/tokens).",
     %*{
@@ -326,7 +326,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "loupe_at",
     "Capture a tiny 1:1 native-resolution square zoom crop around physical (x, y) (~3-5 KB JPEG) for pixel-exact CAD/Figma/spreadsheet verification.",
     %*{
@@ -372,7 +372,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "get_cursor_pos",
     "Return exact physical desktop cursor coordinates (x, y) without capturing a screenshot.",
     %*{"type": "object", "properties": {}},
@@ -383,7 +383,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "get_screen_state",
     "Ultra-fast fused desktop snapshot in one call (~1-2 ms, zero screenshot): active window, cursor position, pen availability, locked target window, failsafe/shake state, and primary monitor bounds.",
     %*{"type": "object", "properties": {"include_monitors": {"type": "boolean", "default": false}}},
@@ -432,7 +432,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "wait_for_screen_change",
     "Wait until a screen region changes by >= min_change_ratio (DXGI polling). Returns changed_ratio, dirty_bbox, elapsed_ms, and optional final screenshot.",
     %*{
@@ -516,7 +516,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "find_color",
     "Ultra-fast clustered RGB/#RRGGBB color locator returning physical desktop centroids and bounding boxes sorted by cluster size.",
     %*{
@@ -563,7 +563,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "sample_pixels",
     "Sample exact RGB and #RRGGBB colors at one or more physical desktop coordinates.",
     %*{
@@ -612,7 +612,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "extract_contours",
     "Extract simplified vector contours (SVG `d` paths) from a screen region or monitor using Canny/NMS edges or Otsu dark-ink thresholding. Feed svg_paths straight into draw_path.",
     %*{
@@ -666,7 +666,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "click",
     "Move to physical desktop coordinates (x, y) and click with optional modifiers, hold_ms, WM_NULL UI sync, and zero-double-grab post-action capture.",
     %*{
@@ -701,7 +701,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "move",
     "Move cursor to physical desktop coordinates (x, y).",
     %*{
@@ -722,7 +722,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "drag",
     "Drag mouse from (x1, y1) to (x2, y2) with hold settle, SM_CXDRAG breakaway step, WM_NULL UI sync, try/finally button release, and mid-drag cancel/takeover abort.",
     %*{
@@ -769,7 +769,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "draw_path",
     "Draw hair-accurate continuous curves and multi-stroke paths in one call (SVG `d` strings or typed primitives). Supports viewbox->target_rect, NOCOALESCE, curvature pacing, modifiers, mid-stroke failsafe/takeover abort, and pooled PT_PEN pressure/tilt injection.",
     %*{
@@ -821,7 +821,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "scroll",
     "Scroll vertically/horizontally at (x, y) with optional modifiers.",
     %*{
@@ -847,7 +847,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "type_text",
     "Type Unicode text into the currently focused control (chunked SendInput bursts, \\t -> VK_TAB, cancellable).",
     %*{
@@ -868,7 +868,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "click_and_type",
     "Click (x, y), sync UI, verify foreground focus, type Unicode text, and optionally press Enter.",
     %*{
@@ -899,7 +899,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "press_key",
     "Send a key or chord (e.g. 'enter', 'ctrl+s', 'alt+tab', 'ctrl+shift+p') with optional hold_ms.",
     %*{
@@ -919,7 +919,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "wait",
     "Cancellable sleep (capped at 10000 ms, polls failsafe/cancel every 25 ms) with optional screenshot.",
     %*{
@@ -940,7 +940,7 @@ proc registerScreenTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "run_actions",
     "Execute a batch of actions in ONE round-trip (click, move, drag, draw_path, scroll, mouse_down, mouse_up, key_down, key_up, type, key, wait, focus_window, wait_for_window, clipboard_set, clipboard_get, uia_click_ref, uia_invoke, uia_set_value, uia_toggle, uia_select) with guaranteed release of held inputs and per-step timing telemetry.",
     %*{

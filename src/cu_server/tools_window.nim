@@ -3,7 +3,7 @@
 import std/[json, locks, options, strutils, tables]
 import nim_mcp/[types as mcptypes, server]
 import nim_wincap/[types as wctypes, encode_webp]
-import ./[audit, desktop, hotkeys, shake_detector, state, system_actions, safety_policy]
+import ./[arg_check, audit, desktop, hotkeys, shake_detector, state, system_actions, safety_policy]
 when defined(macosx):
   import ./platform/unix/shim
 
@@ -30,7 +30,7 @@ proc frontMenu(path: string): JsonNode {.gcsafe.} =
     %*{"error": "Menu tools work on macOS only for now."}
 
 proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
-  mcp.registerTool(
+  mcp.addTool(
     "menu_list",
     "List the front app's menu bar commands as 'Format > Font > Bigger (cmd+=)' lines.",
     %*{"type": "object", "properties": {}},
@@ -46,7 +46,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "menubar_items",
     "The status icons in the menu bar (Control Center, Wi-Fi, battery and apps' own) with their exact rectangles.",
     %*{"type": "object", "properties": {}},
@@ -60,7 +60,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "sliders",
     "Sliders in the front app and in an open Control Center, with their value (0 to 1) and rectangle.",
     %*{"type": "object", "properties": {}},
@@ -78,7 +78,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "slider_set",
     "Set a slider listed by sliders to a value from 0 to 1. Returns where it ended up.",
     %*{"type": "object", "required": ["index", "value"],
@@ -98,7 +98,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "media",
     "Play, pause, skip or go back in whatever is playing music or video, in the background: no app is opened or focused.",
     %*{"type": "object", "required": ["action"],
@@ -124,7 +124,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "selected_text",
     "The text highlighted in the focused control.",
     %*{"type": "object", "properties": {}},
@@ -139,7 +139,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "menu_select",
     "Choose a menu bar command of the front app by its titles, e.g. [\"Format\", \"Font\", \"Bigger\"].",
     %*{
@@ -169,7 +169,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "clipboard_get",
     "Read Unicode text currently on the clipboard.",
     %*{"type": "object", "properties": {}},
@@ -182,7 +182,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "clipboard_set",
     "Write Unicode text to the clipboard.",
     %*{
@@ -199,9 +199,11 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "list_windows",
-    "List visible top-level windows with HWND, PID, title, class name, and physical DWM bounds.",
+    "List windows with HWND, PID, title, class name and bounds, including (on macOS and Linux) those " &
+    "that are minimised, hidden or on another desktop (on_screen: false). Look here and use focus_window " &
+    "before opening a new window.",
     %*{
       "type": "object",
       "properties": {"filter": {"type": "string"}}
@@ -209,14 +211,20 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     proc(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
       let filter = if args.hasKey("filter") and args["filter"].kind == JString: args["filter"].getStr() else: ""
       var arr = newJArray()
-      for w in listVisibleWindows(filter):
-        arr.add(winToJson(w))
+      when defined(windows):
+        for w in listVisibleWindows(filter):
+          arr.add(winToJson(w))
+      else:
+        for w in listAllWindows(filter):
+          var item = winToJson(w)
+          item["on_screen"] = %(not w.minimized)
+          arr.add(item)
       okText($(%*{"windows": arr})),
     annotations = some(McpToolAnnotations(readOnlyHint: some(true))),
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "list_monitors",
     "List physical display monitors with 1-based index, primary flag, device name, and physical pixel bounds.",
     %*{"type": "object", "properties": {}},
@@ -239,7 +247,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "get_active_window",
     "Return metadata (hwnd, pid, title, class_name, bounds) for the current foreground window without enumerating all windows.",
     %*{"type": "object", "properties": {}},
@@ -252,7 +260,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "focus_window",
     "Bring a window to the foreground by hwnd or title substring (uses AttachThreadInput, Alt-unlock, and Z-order fallbacks).",
     %*{
@@ -272,7 +280,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "move_window",
     "Move a window to a target monitor (0 = primary, 1+ = list_monitors index) or explicit physical coordinates, optionally maximizing and focusing it.",
     %*{
@@ -324,7 +332,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "launch_app",
     "Launch an application, file, or URL via ShellExecuteW (blocks UNC paths unless --allow-unc-paths).",
     %*{
@@ -339,11 +347,17 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
       let cwd = if args.hasKey("cwd") and args["cwd"].kind == JString: args["cwd"].getStr() else: ""
       let ok = launchApp(target, cmdArgs, cwd, allowUncPaths = st.cfg.allowUncPaths)
       st.audit.record(ctx.clientLabel, "launch_app", if ok: "ok" else: "error", 0, args)
-      okText($(%*{"launched": ok, "target": target})),
+      var reply = %*{"launched": ok, "target": target}
+      when defined(macosx):
+        if ok and cmdArgs.len == 0:
+          {.gcsafe.}:
+            let title = focusExisting(target)
+            if title.len > 0: reply["focused_existing_window"] = %title
+      okText($reply),
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "wait_for_window",
     "Poll until a visible window matching title substring appears (or timeout/cancel).",
     %*{
@@ -363,7 +377,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "window_control",
     "Control window state: maximize, minimize, restore, or close. Optional monitor moves before maximizing/restoring.",
     %*{
@@ -396,7 +410,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "set_target_window",
     "Lock or unlock capture/input to a specific window (same-PID/owned modal dialogs remain allowed). Pass clear=true to unlock.",
     %*{
@@ -423,7 +437,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "get_hotkeys",
     "Return active remappable global hotkeys (Right Alt default) and Raw Input violent mouse-shake takeover configuration.",
     %*{"type": "object", "properties": {}},
@@ -438,7 +452,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "set_hotkeys",
     "Live-remap global hotkeys and/or tune Raw Input violent mouse-shake takeover sensitivity without restarting.",
     %*{
@@ -485,7 +499,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "get_status",
     "Return server status: failsafe state & reason, Raw Input mouse-shake config, hotkeys, active profile, locked window, Office sessions, pending power actions, and defaults.",
     %*{"type": "object", "properties": {}},
@@ -538,7 +552,7 @@ proc registerWindowTools*(mcp: McpServer, st: AppState, pm: PowerManager) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "reset_failsafe",
     "Clear a tripped emergency stop. A stop raised by a person can only be cleared by that person (reset hotkey), unless the server allows agent reset.",
     %*{"type": "object", "properties": {}},

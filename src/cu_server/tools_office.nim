@@ -3,7 +3,7 @@
 import std/[json, locks, options, strutils, tables]
 import nim_winoffice/[types as offTypes, worker, excel, word, powerpoint]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, failsafe, state]
+import ./[arg_check, audit, failsafe, state]
 
 proc makeOfficeCfg(st: AppState, visible: bool = false): OfficeConfig {.gcsafe.} =
   result = defaultOfficeConfig()
@@ -58,7 +58,7 @@ proc getPpt(st: AppState, sid: string): PowerPointClient {.gcsafe.} =
 
 proc registerOfficeTools*(mcp: McpServer, st: AppState) =
   # --- Shared ---
-  mcp.registerTool(
+  mcp.addTool(
     "office_list_sessions",
     "List active Excel, Word, and PowerPoint COM sessions.",
     %*{"type": "object", "properties": {}},
@@ -77,7 +77,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "office_dismiss_modal",
     "Dismiss a blocking modal dialog on an active Office session by button text.",
     %*{
@@ -110,7 +110,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
   )
 
   # --- Excel ---
-  mcp.registerTool(
+  mcp.addTool(
     "excel_open",
     "Start or attach to Microsoft Excel (STA-isolated, DisplayAlerts=false, macros disabled by default).",
     %*{
@@ -137,7 +137,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_create_workbook",
     "Create a new Excel workbook and return its handle index and sheet list.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
@@ -151,7 +151,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_open_workbook",
     "Open an existing Excel workbook by path.",
     %*{
@@ -170,7 +170,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_write_range",
     "Bulk-write a 2D array of values into Excel via one 2D SAFEARRAY call.",
     %*{
@@ -196,7 +196,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_read_range",
     "Bulk-read an Excel range (e.g. 'A1:C5') as a typed 2D JSON array.",
     %*{
@@ -220,7 +220,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_set_formula",
     "Set an Excel formula in a cell (e.g. '=SUM(B2:B10)').",
     %*{
@@ -239,7 +239,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_calculate",
     "Recalculate Excel formulas.",
     %*{
@@ -256,7 +256,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_create_table",
     "Format a range as an Excel Table (ListObject).",
     %*{
@@ -276,7 +276,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_create_chart",
     "Create an Excel chart from a data range and return the chart name.",
     %*{
@@ -307,7 +307,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_move_chart",
     "Move and/or resize an embedded Excel chart deterministically via COM (e.g. anchor_cell='A12').",
     %*{
@@ -336,7 +336,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_copy_range",
     "Copy an Excel range to the Windows clipboard.",
     %*{
@@ -355,7 +355,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_copy_chart",
     "Copy an Excel chart object to the Windows clipboard.",
     %*{
@@ -374,7 +374,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_save",
     "Save an Excel workbook (or SaveAs when path is provided).",
     %*{
@@ -391,7 +391,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_export_pdf",
     "Export an Excel workbook or single sheet to PDF.",
     %*{
@@ -411,7 +411,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "excel_close",
     "Close an Excel session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
@@ -431,7 +431,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
   )
 
   # --- Word ---
-  mcp.registerTool(
+  mcp.addTool(
     "word_open",
     "Start or attach to Microsoft Word (STA-isolated, macros disabled by default).",
     %*{
@@ -458,7 +458,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_create_document",
     "Create a new blank Word document.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
@@ -470,7 +470,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_append_heading",
     "Append a styled heading (level 1-6) to a Word document.",
     %*{
@@ -489,7 +489,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_append_paragraph",
     "Append a paragraph to a Word document.",
     %*{
@@ -505,7 +505,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_append_table",
     "Append a table (2D string array) to a Word document.",
     %*{
@@ -530,7 +530,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_paste_special",
     "Paste clipboard content (e.g. Excel range/chart) into a Word document.",
     %*{
@@ -558,7 +558,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_replace_all",
     "Replace all occurrences of text in a Word document.",
     %*{
@@ -578,7 +578,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_read_text",
     "Read plain text content of a Word document.",
     %*{
@@ -593,7 +593,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_update_toc",
     "Update all Tables of Contents in a Word document.",
     %*{"type": "object", "required": ["session", "document"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}}},
@@ -605,7 +605,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_save",
     "Save a Word document (or SaveAs2 when path is given).",
     %*{"type": "object", "required": ["session", "document"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}, "path": {"type": "string"}}},
@@ -618,7 +618,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_export_pdf",
     "Export a Word document to PDF.",
     %*{"type": "object", "required": ["session", "document", "path"], "properties": {"session": {"type": "string"}, "document": {"type": "integer"}, "path": {"type": "string"}}},
@@ -630,7 +630,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "word_close",
     "Close a Word session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
@@ -650,7 +650,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
   )
 
   # --- PowerPoint ---
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_open",
     "Start or attach to Microsoft PowerPoint (headless via WithWindow=msoFalse).",
     %*{
@@ -677,7 +677,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_create_presentation",
     "Create a new PowerPoint presentation.",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},
@@ -689,7 +689,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_add_slide",
     "Add a slide to a PowerPoint presentation and return its 1-based slide index.",
     %*{
@@ -721,7 +721,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_paste_clipboard",
     "Paste clipboard content (e.g. Excel chart) onto a slide.",
     %*{
@@ -742,7 +742,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_set_notes",
     "Set speaker notes on a slide.",
     %*{
@@ -761,7 +761,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_save",
     "Save a PowerPoint presentation as .pptx.",
     %*{"type": "object", "required": ["session", "presentation"], "properties": {"session": {"type": "string"}, "presentation": {"type": "integer"}, "path": {"type": "string"}}},
@@ -774,7 +774,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_export_pdf",
     "Export a PowerPoint presentation to PDF.",
     %*{"type": "object", "required": ["session", "presentation", "path"], "properties": {"session": {"type": "string"}, "presentation": {"type": "integer"}, "path": {"type": "string"}}},
@@ -786,7 +786,7 @@ proc registerOfficeTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["office"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "ppt_close",
     "Close a PowerPoint session (terminating only if self-spawned).",
     %*{"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}},

@@ -3,7 +3,7 @@
 
 import std/[json, locks, math, options, strutils, times]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, desktop, state]
+import ./[arg_check, audit, desktop, state]
 
 proc getIntOr(args: JsonNode, key: string, defaultVal: int): int {.gcsafe.} =
   if args != nil and args.hasKey(key):
@@ -43,7 +43,7 @@ proc resolveEl(st: AppState, args: JsonNode): UiElement {.gcsafe.} =
       result = st.snapshotStore.resolveRef(refId, sid)
 
 proc registerUiaTools*(mcp: McpServer, st: AppState) =
-  mcp.registerTool(
+  mcp.addTool(
     "uia_snapshot",
     "Capture a compact Playwright-style UIA snapshot ([1] button \"Save\" [state]) with cached integer refs. Set diff=true to return only +added/-removed/~changed deltas against the previous snapshot for that window.",
     %*{
@@ -90,7 +90,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_click_ref",
     "Click the exact physical screen center (or offset) of a cached UIA ref. Works on Electron/web/custom controls where InvokePattern fails — zero VLM coordinate drift.",
     %*{
@@ -140,7 +140,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_rect",
     "Where a cached ref is on screen, in desktop coordinates. Nothing is clicked.",
     %*{
@@ -162,7 +162,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_invoke",
     "Invoke a UIA element by ref id (buttons, menu items, links).",
     %*{
@@ -179,7 +179,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_toggle",
     "Toggle a checkbox/toggle control by ref id (optionally targeting 'on' or 'off').",
     %*{
@@ -201,7 +201,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_set_value",
     "Set text value on a UIA ValuePattern control by ref id (password fields are redacted).",
     %*{
@@ -218,7 +218,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_select",
     "Select a list/radio/tab item by ref id.",
     %*{
@@ -235,7 +235,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_expand",
     "Expand or collapse a combobox/tree item/menu by ref id.",
     %*{
@@ -253,7 +253,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_scroll",
     "Scroll a UIA ScrollPattern container by percent or ScrollItem into view.",
     %*{
@@ -280,7 +280,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_read_text",
     "Read text from a UIA TextPattern element (no OCR needed; password elements refused).",
     %*{
@@ -297,7 +297,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_wait_window",
     "Wait for a UIA WindowOpened event matching optional title substring or class name.",
     %*{
@@ -324,7 +324,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["input"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_detect_modals",
     "Detect blocking modal dialogs or popups for a window handle.",
     %*{"type": "object", "properties": {"hwnd": {"type": "integer"}, "pid": {"type": "integer"}}},
@@ -348,7 +348,7 @@ proc registerUiaTools*(mcp: McpServer, st: AppState) =
     requiredScopes = ["read"]
   )
 
-  mcp.registerTool(
+  mcp.addTool(
     "uia_dismiss_modal",
     "Click a matching button on a detected modal dialog for a window handle.",
     %*{

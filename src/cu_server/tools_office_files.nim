@@ -3,7 +3,7 @@
 
 import std/[json, locks, options, os, strutils, tables]
 import nim_mcp/[types as mcptypes, server]
-import ./[audit, desktop, ooxml, state]
+import ./[arg_check, audit, desktop, ooxml, state]
 
 type
   FileSession = ref object
@@ -85,6 +85,8 @@ proc register(mcp: McpServer, st: AppState, store: Store, name, description: str
     props[k] = %*{"type": t}
     req.add(%k)
   for (k, t) in optional: props[k] = %*{"type": t}
+  for k in ["values", "rows"]:  # tables: every row is itself a list
+    if props.hasKey(k): props[k]["items"] = %*{"type": "array"}
   let schema = %*{"type": "object", "properties": props, "required": req}
   proc run(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
     if not readOnly: st.failsafe.checkStopped()
@@ -94,7 +96,7 @@ proc register(mcp: McpServer, st: AppState, store: Store, name, description: str
         payload = handler(store, st, args)
     if not readOnly: st.audit.record(ctx.clientLabel, name, "ok", 0, args)
     okText($payload)
-  mcp.registerTool(name, description, schema, run,
+  mcp.addTool(name, description, schema, run,
     annotations = (if readOnly: some(McpToolAnnotations(readOnlyHint: some(true))) else: none(McpToolAnnotations)),
     requiredScopes = [if readOnly: "read" else: "office"])
 
@@ -124,7 +126,7 @@ proc saveTo(st: AppState, p: Package, args: JsonNode, ext: string): JsonNode =
 proc unsupported(mcp: McpServer, name, what: string) =
   proc run(ctx: McpRequestContext, args: JsonNode): McpToolResult {.gcsafe.} =
     errorResult(what & " needs the Office app, and on this system I work on the files directly, so I can't do it.")
-  mcp.registerTool(name, what & " (Windows only).", %*{"type": "object", "properties": {}}, run,
+  mcp.addTool(name, what & " (Windows only).", %*{"type": "object", "properties": {}}, run,
                    requiredScopes = ["office"])
 
 proc registerFileOfficeTools*(mcp: McpServer, st: AppState) =

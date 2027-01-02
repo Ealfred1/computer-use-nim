@@ -50,6 +50,7 @@ when defined(macosx):
   proc cu_menu*(pid: cint, path: cstring): cstring
   proc cu_menubar_extras*(): cstring
   proc cu_selected_text*(): cstring
+  proc cu_osascript*(script, args: cstring, seconds: cint): cstring
   proc cu_sound_playing*(ignorePid: cint): cint
   proc cu_media_key*(key: cint)
   proc cu_sliders*(pid: cint): cstring

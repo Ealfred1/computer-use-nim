@@ -345,6 +345,7 @@ static NSDictionary *cu_window_dict(NSDictionary *w) {
     @"owner": w[(id)kCGWindowOwnerName] ?: @"",
     @"bundle": app.bundleIdentifier ?: @"",
     @"onscreen": w[(id)kCGWindowIsOnscreen] ?: @NO,
+    @"regular": @(app.activationPolicy == NSApplicationActivationPolicyRegular),
     @"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
 }
 
@@ -616,6 +617,37 @@ int cu_launch(const char *target, const char *args, const char *cwd) {
     if (![task launchAndReturnError:nil]) return 0;
     [task waitUntilExit];
     return task.terminationStatus == 0;
+  }
+}
+
+// Runs a JavaScript-for-Automation script, never through a shell. args are split on \x1f.
+char *cu_osascript(const char *script, const char *args, int seconds) {
+  @autoreleasepool {
+    NSMutableArray *argv = [@[@"-l", @"JavaScript", @"-e", @(script)] mutableCopy];
+    [argv addObjectsFromArray:[@(args) componentsSeparatedByString:@"\x1f"]];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    task.arguments = argv;
+    NSPipe *outPipe = NSPipe.pipe, *errPipe = NSPipe.pipe;
+    task.standardOutput = outPipe;
+    task.standardError = errPipe;
+    if (![task launchAndReturnError:nil])
+      return cu_json(@{@"status": @1, @"timedOut": @NO, @"out": @"", @"err": @"could not start osascript"});
+    __block BOOL timedOut = NO;
+    dispatch_block_t stop = dispatch_block_create(0, ^{ timedOut = YES; [task terminate]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), stop);
+    __block NSData *err = nil;  // both pipes are drained at once, or a full one would stall the script
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
+      err = [errPipe.fileHandleForReading readDataToEndOfFile];
+    });
+    NSData *out = [outPipe.fileHandleForReading readDataToEndOfFile];
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    [task waitUntilExit];
+    dispatch_block_cancel(stop);
+    return cu_json(@{@"status": @(task.terminationStatus), @"timedOut": @(timedOut),
+      @"out": [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] ?: @"",
+      @"err": [[NSString alloc] initWithData:err encoding:NSUTF8StringEncoding] ?: @""});
   }
 }
 

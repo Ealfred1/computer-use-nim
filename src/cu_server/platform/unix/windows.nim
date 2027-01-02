@@ -28,7 +28,7 @@ type
 
   WindowCancelCheck* = proc(): bool {.gcsafe.}
 
-proc rawWindows(onlyOnScreen: bool): seq[WindowSummary] {.gcsafe.} =
+proc rawWindows(onlyOnScreen: bool, namedOnly = false): seq[WindowSummary] {.gcsafe.} =
   if not onWayland(): requireDesktop("list windows")
   let ds = displays()
   let data = takeString(cu_windows(cint(ord(onlyOnScreen))))
@@ -47,6 +47,9 @@ proc rawWindows(onlyOnScreen: bool): seq[WindowSummary] {.gcsafe.} =
     let br = toPixel(ds, x + w - 1, y + h - 1)
     let owner = n["owner"].getStr()
     let title = n["title"].getStr()
+    # Off screen, apps keep unnamed helper windows and agents keep hidden ones.
+    if namedOnly and not n["onscreen"].getBool() and
+       (title.len == 0 or not n.getOrDefault("regular").getBool(true)): continue
     result.add(WindowSummary(
       hwnd: n["id"].getBiggestInt(), pid: int32(n["pid"].getInt()),
       title: (if title.len > 0: title else: owner),
@@ -61,17 +64,31 @@ proc listVisibleWindows*(filterText: string = ""): seq[WindowSummary] {.gcsafe.}
        needle in w.appName.toLowerAscii():
       result.add(w)
 
+proc matches(w: WindowSummary, needle: string): bool =
+  needle.len == 0 or needle in w.title.toLowerAscii() or needle in w.className.toLowerAscii() or
+    needle in w.appName.toLowerAscii()
+
+proc listAllWindows*(filterText: string = ""): seq[WindowSummary] {.gcsafe.} =
+  ## The windows on screen, then the ones that are minimised, hidden or on another desktop.
+  let needle = filterText.strip().toLowerAscii()
+  result = listVisibleWindows(filterText)
+  var seen: seq[int64]
+  for w in result: seen.add(w.hwnd)
+  for w in rawWindows(onlyOnScreen = false, namedOnly = true):
+    if w.minimized and w.hwnd notin seen and w.matches(needle): result.add(w)
+
 proc findById(id: int64): Option[WindowSummary] {.gcsafe.} =
   for w in rawWindows(onlyOnScreen = false):
     if w.hwnd == id: return some(w)
   none(WindowSummary)
 
-proc findWindowByFilter*(titleContains: string = "", hwndVal: int64 = 0): Option[WindowSummary] {.gcsafe.} =
+proc findWindowByFilter*(titleContains: string = "", hwndVal: int64 = 0,
+                         offScreen = true): Option[WindowSummary] {.gcsafe.} =
   if hwndVal != 0:
     return findById(hwndVal)
   if titleContains.strip().len == 0:
     return none(WindowSummary)
-  let m = listVisibleWindows(titleContains)
+  let m = if offScreen: listAllWindows(titleContains) else: listVisibleWindows(titleContains)
   if m.len > 0: some(m[0]) else: none(WindowSummary)
 
 proc getActiveWindowSummary*(): Option[WindowSummary] {.gcsafe.} =
@@ -123,11 +140,21 @@ proc ensureForegroundDetailed*(target: HWND, allowSamePidModal: bool = true): Fo
     return FocusResult(focused: true, strategy: "already")
   requireAccessibility()
   discard action(w.get(), 0)
-  for _ in 0 ..< 20:
-    sleep(25)
-    let now = getActiveWindowSummary()
-    if now.isSome and (now.get().hwnd == int64(target) or (allowSamePidModal and now.get().pid == w.get().pid)):
-      return FocusResult(focused: true, strategy: "accessibility")
+  let away = w.get().minimized  # off screen: only that very window will do
+  proc arrived(): bool =
+    for _ in 0 ..< 20:
+      sleep(25)
+      let now = getActiveWindowSummary()
+      if now.isSome and (now.get().hwnd == int64(target) or
+          (not away and allowSamePidModal and now.get().pid == w.get().pid)):
+        return true
+  if arrived(): return FocusResult(focused: true, strategy: "accessibility")
+  when defined(macosx):
+    # Accessibility does not see windows on other desktops; the app's Window menu does.
+    let chosen = takeString(cu_menu(cint(w.get().pid), cstring("Window\n" & w.get().title)))
+    if "chosen" in chosen:
+      sleep(600)  # the desktop slides across
+      if arrived(): return FocusResult(focused: true, strategy: "window menu")
   FocusResult(focused: false, strategy: "accessibility")
 
 proc ensureForeground*(target: HWND, allowSamePidModal: bool = true): bool =
@@ -203,12 +230,25 @@ proc launchApp*(target: string, args: string = "", cwd: string = "",
   # Quotes group words as in a shell, but no shell ever runs. The C side splits on \x1f.
   cu_launch(cstring(target), cstring(parseCmdLine(args).join("\x1f")), cstring(cwd)) != 0
 
+proc focusExisting*(target: string): string =
+  ## After opening an app by name: if all its windows are elsewhere, bring one here
+  ## so that nobody opens a second one beside it. Returns that window's title.
+  let needle = target.strip().toLowerAscii()
+  if needle.len == 0 or '/' in needle or "://" in needle: return ""
+  sleep(900)
+  var away: seq[WindowSummary]
+  for w in listAllWindows():
+    if w.appName.toLowerAscii() == needle or w.className.toLowerAscii() == needle:
+      if not w.minimized: return ""
+      away.add(w)
+  if away.len > 0 and ensureForegroundDetailed(HWND(away[0].hwnd)).focused: return away[0].title
+
 proc waitForWindow*(titleContains: string, timeoutMs: int = 5000,
                     cancelCheck: WindowCancelCheck = nil): Option[WindowSummary] =
   let deadline = getMonoTime() + initDuration(milliseconds = max(100, timeoutMs))
   while getMonoTime() < deadline:
     if cancelCheck != nil and cancelCheck(): return none(WindowSummary)
-    let found = findWindowByFilter(titleContains)
+    let found = findWindowByFilter(titleContains, offScreen = false)
     if found.isSome: return found
     sleep(60)
   none(WindowSummary)

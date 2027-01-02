@@ -24,7 +24,7 @@ suite "emergency stop rules":
 
   test "every changing Office tool checks the stop":
     let src = readFile(currentSourcePath().parentDir / ".." / "src" / "cu_server" / "tools_office.nim")
-    let blocks = src.split("mcp.registerTool(")
+    let blocks = src.split("mcp.addTool(")
     check blocks.len - 1 == 37
     for i in 1 ..< blocks.len:
       let name = blocks[i].split('"')[1]

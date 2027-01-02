@@ -4,6 +4,8 @@ import std/[os, sets, strutils]
 import nim_mcp/[types as mcptypes, security, server, stdio, http]
 import ./cu_server/[config, state, system_actions,
                     tools_screen, tools_window, tools_uia, tools_system]
+when defined(macosx):
+  import cu_server/tools_browser
 when not defined(noOffice):
   import ./cu_server/tools_office
 elif not defined(windows):
@@ -51,7 +53,7 @@ const
   CommonAdvice = " Prefer get_screen_state, element refs (uia_snapshot/uia_click_ref/uia_invoke), wait_for_screen_change, find_color, loupe_at and run_actions batches before repeated screenshots. Shaking the mouse hard, or ctrl+alt+shift+esc, stops the agent; only the person can clear that stop."
   serverInstructions =
     when defined(windows): "Windows desktop automation MCP server. Office tools drive the live apps." & CommonAdvice
-    elif defined(macosx): "macOS desktop automation MCP server. Use cmd (not ctrl) for app shortcuts. Office tools work on .xlsx/.docx/.pptx files." & CommonAdvice
+    elif defined(macosx): "macOS desktop automation MCP server. Use cmd (not ctrl) for app shortcuts. Reuse what is open: check list_windows and browser_tabs before opening a new window or tab. Office tools work on .xlsx/.docx/.pptx files." & CommonAdvice
     else: "Linux (X11) desktop automation MCP server. Office tools work on .xlsx/.docx/.pptx files." & CommonAdvice
 
 proc buildMcpServer*(st: AppState, pm: PowerManager): McpServer =
@@ -66,6 +68,8 @@ proc buildMcpServer*(st: AppState, pm: PowerManager): McpServer =
     result.setToolFilter(filt)
   registerScreenTools(result, st)
   registerWindowTools(result, st, pm)
+  when defined(macosx):
+    registerBrowserTools(result, st)
   registerUiaTools(result, st)
   when not defined(noOffice):
     registerOfficeTools(result, st)

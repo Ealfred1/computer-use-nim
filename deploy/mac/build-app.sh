@@ -19,6 +19,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Computer Use lists and switches your browser tabs when a connected assistant asks.</string>
 </dict></plist>
 PLIST
 # A fixed certificate keeps the permissions you granted across rebuilds; ad-hoc loses them.
